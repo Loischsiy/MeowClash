@@ -13,7 +13,7 @@ in
     package = lib.mkOption {
       type = lib.types.package;
       default = defaultPackage;
-      defaultText = lib.literalExpression "inputs.meowclash.packages.${pkgs.system}.default";
+      defaultText = lib.literalExpression "inputs.meowclash.packages.${pkgs.stdenv.hostPlatform.system}.default";
       description = "MeowClash package to install.";
     };
 

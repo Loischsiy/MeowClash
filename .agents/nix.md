@@ -25,6 +25,15 @@ changes, otherwise `checks.package` fails.
 > NixOS builds reproducible; CI emits a warning while it is missing and runs the full check weekly on
 > a schedule to catch upstream drift.
 
+## `extraWrapProgramArgs` must be a list
+
+`nix/package.nix` passes `extraWrapProgramArgs` as a list of tokens. The legacy
+string form is deprecated upstream and breaks on current nixpkgs-unstable: the
+builder splits it on whitespace, so the `\` line continuations become tokens and
+the binary (C) wrapper from the dart fixup hook fails with
+`makeCWrapper: Unknown argument putenv(...)` / `set_env_prefix(...)`. Do not
+revert to the multi-line string form.
+
 ## The VM nodes pin an LTS kernel
 
 Both nodes import a small `ltsKernel` module that sets `boot.kernelPackages = pkgs.linuxPackages_6_12`.

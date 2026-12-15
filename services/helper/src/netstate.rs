@@ -218,11 +218,7 @@ $adapters = @(
         Ok(None)
     }
 
-    fn restore_adapter(adapter: &AdapterBackup, dhcp_only: bool) -> Result<(), String> {
-        if adapter.guid.is_empty() {
-            return Err(format!("{} has no adapter GUID", adapter.name));
-        }
-        const SCRIPT: &str = r#"
+    const RESTORE_ADAPTER_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 $guid = '{' + $env:MEOWCLASH_ADAPTER_GUID.Trim('{}') + '}'
 $adapter = Get-NetAdapter | Where-Object { $_.InterfaceGuid.ToString().Trim('{}') -ieq $guid.Trim('{}') } | Select-Object -First 1
@@ -236,19 +232,56 @@ if ($useDhcp) {
   if (-not [string]::IsNullOrEmpty([string]$registry.NameServer)) { throw "Adapter $guid DNS is still statically configured" }
 } else {
   Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @($servers) -ErrorAction Stop
-  $actual = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction Stop | ForEach-Object { $_.ServerAddresses })
-  if (Compare-Object @($servers | Sort-Object) @($actual | Sort-Object)) { throw "Adapter $guid DNS servers did not match the backup" }
+  # Set-DnsClientServerAddress can succeed while an immediate read-back still
+  # returns the previous (or an empty) list, especially right after boot while
+  # NLA/DNS client are still initializing. Re-read a few times before failing.
+  $actual = @()
+  $matched = $false
+  for ($attempt = 1; $attempt -le 5; $attempt++) {
+    $actual = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses })
+    if (-not (Compare-Object @($servers | Sort-Object) @($actual | Sort-Object))) { $matched = $true; break }
+    if ($attempt -lt 5) { Start-Sleep -Milliseconds 400 }
+  }
+  if (-not $matched) { throw "Adapter $guid DNS servers did not match the backup (expected: $($servers -join ','), got: $($actual -join ','))" }
 }
 "#;
-        let dns = serde_json::to_string(&adapter.dns_servers).map_err(|error| error.to_string())?;
+
+    fn restore_adapter(adapter: &AdapterBackup, dhcp_only: bool) -> Result<(), String> {
+        if adapter.guid.is_empty() {
+            return Err(format!("{} has no adapter GUID", adapter.name));
+        }
+        let dns = serde_json::to_string(&adapter.dns_servers).map_err(|error| {
+            format!(
+                "{} ({}) could not encode backup DNS servers (expected: {}): {error}",
+                adapter.name,
+                adapter.guid,
+                adapter.dns_servers.join(",")
+            )
+        })?;
         powershell(
-            SCRIPT,
+            RESTORE_ADAPTER_SCRIPT,
             &[
                 ("MEOWCLASH_ADAPTER_GUID", adapter.guid.as_str()),
-                ("MEOWCLASH_DHCP", if dhcp_only || adapter.dhcp { "true" } else { "false" }),
-                ("MEOWCLASH_DNS_SERVERS", if dhcp_only { "[]" } else { dns.as_str() }),
+                (
+                    "MEOWCLASH_DHCP",
+                    if dhcp_only || adapter.dhcp {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                ),
+                (
+                    "MEOWCLASH_DNS_SERVERS",
+                    if dhcp_only { "[]" } else { dns.as_str() },
+                ),
             ],
-        )?;
+        )
+        .map_err(|error| {
+            format!(
+                "{} ({}) DNS restore failed: {error}",
+                adapter.name, adapter.guid
+            )
+        })?;
         Ok(())
     }
 
@@ -400,8 +433,19 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
                     log_line(log, format!("{} — {action}", adapter.name));
                 }
                 Err(error) => {
-                    errors.push(format!("{}: {error}", adapter.name));
-                    log_line(log, format!("{} — restore failed: {error}", adapter.name));
+                    // restore_adapter errors already carry the adapter name,
+                    // GUID and (for static DNS) expected/actual servers; only
+                    // classify which stage failed so a partial report says
+                    // whether the Set itself or the verification read-back did.
+                    let stage = if error.contains("did not match the backup") {
+                        "DNS verification after Set failed"
+                    } else if error.contains("still statically configured") {
+                        "DNS verification after DHCP reset failed"
+                    } else {
+                        "DNS restore (Set-DnsClientServerAddress/reset) failed"
+                    };
+                    errors.push(error.clone());
+                    log_line(log, format!("{stage}: {error}"));
                 }
             }
         }
@@ -422,7 +466,13 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
             }
             log_line(log, "recovery completed; write-ahead lock deleted");
         } else {
-            log_line(log, "recovery was partial; keeping the lock for the next boot retry");
+            log_line(
+                log,
+                format!(
+                    "recovery was partial; keeping the lock for the next boot retry: {}",
+                    report.errors.join("; ")
+                ),
+            );
         }
         Ok(Some(report))
     }
@@ -435,7 +485,8 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
         let mut errors = Vec::new();
         for adapter in &lock.adapters {
             if let Err(error) = restore_adapter(adapter, false) {
-                errors.push(format!("{}: {error}", adapter.name));
+                // Already carries adapter name, GUID and expected/actual DNS.
+                errors.push(error);
             }
         }
         if let Err(error) = flush_dns(log) {
@@ -499,6 +550,26 @@ if ($null -ne $adapter) {
         let value = fs::read_to_string(&path).map_err(|error| error.to_string())?;
         fs::remove_file(path).map_err(|error| error.to_string())?;
         Ok(Some(value))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::RESTORE_ADAPTER_SCRIPT;
+
+        #[test]
+        fn restore_adapter_retries_dns_verification_with_diagnostics() {
+            // Static-DNS verification must re-read instead of trusting the
+            // first (possibly stale) read-back right after Set.
+            assert!(
+                RESTORE_ADAPTER_SCRIPT.contains("for ($attempt = 1; $attempt -le 5; $attempt++)")
+            );
+            assert!(RESTORE_ADAPTER_SCRIPT.contains("Start-Sleep -Milliseconds 400"));
+            assert!(RESTORE_ADAPTER_SCRIPT.contains("did not match the backup (expected:"));
+            assert!(RESTORE_ADAPTER_SCRIPT.contains("got:"));
+            // DHCP branch semantics are unchanged.
+            assert!(RESTORE_ADAPTER_SCRIPT.contains("-ResetServerAddresses"));
+            assert!(RESTORE_ADAPTER_SCRIPT.contains("DNS is still statically configured"));
+        }
     }
 }
 

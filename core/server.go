@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"runtime/debug"
 	"strconv"
+
+	"github.com/metacubex/mihomo/log"
 )
 
 var conn net.Conn
@@ -72,7 +75,19 @@ func startServer(arg string) {
 			Method: action.Method,
 		}
 
-		go handleAction(action, result)
+		go func(action *Action, result ActionResult) {
+			// A panic in one action handler must not kill the whole core
+			// process (and with it every live connection). Recover in the
+			// same goroutine that runs handleAction, log the stack, and
+			// report the failure to the client instead.
+			defer func() {
+				if r := recover(); r != nil {
+					log.Errorln("[Core] panic while handling %s: %v\n%s", action.Method, r, debug.Stack())
+					result.error(fmt.Sprintf("internal error: %v", r))
+				}
+			}()
+			handleAction(action, result)
+		}(action, result)
 	}
 }
 

@@ -276,9 +276,26 @@ func readFile(path string) ([]byte, error) {
 	return data, err
 }
 
-func updateConfig(params *UpdateParams) {
+func updateConfig(params *UpdateParams) error {
 	runLock.Lock()
 	defer runLock.Unlock()
+	if params == nil {
+		return errors.New("updateConfig: missing params")
+	}
+	// updateConfig can arrive before the first successful setupConfig (the
+	// UI restores settings on a freshly started core). currentConfig is nil
+	// until then, so dereferencing it panicked and killed the whole core
+	// process. Fall back to the default config instead. runLock is held
+	// across both the check and the initialization, so concurrent callers
+	// cannot race into double initialization.
+	if currentConfig == nil {
+		parsed, err := config.ParseRawConfig(config.DefaultRawConfig())
+		if err != nil {
+			return err
+		}
+		currentConfig = parsed
+		log.Infoln("[Config] updateConfig before setupConfig; initialized default currentConfig")
+	}
 	invalidateAppliedSetup()
 	general := currentConfig.General
 	if params.MixedPort != nil {
@@ -329,14 +346,25 @@ func updateConfig(params *UpdateParams) {
 	if params.Tun != nil {
 		general.Tun.Enable = params.Tun.Enable
 		pendingTunEnable = params.Tun.Enable
-		general.Tun.AutoRoute = *params.Tun.AutoRoute
-		general.Tun.Device = *params.Tun.Device
-		general.Tun.RouteAddress = *params.Tun.RouteAddress
-		general.Tun.DNSHijack = *params.Tun.DNSHijack
-		general.Tun.Stack = *params.Tun.Stack
+		if params.Tun.AutoRoute != nil {
+			general.Tun.AutoRoute = *params.Tun.AutoRoute
+		}
+		if params.Tun.Device != nil {
+			general.Tun.Device = *params.Tun.Device
+		}
+		if params.Tun.RouteAddress != nil {
+			general.Tun.RouteAddress = *params.Tun.RouteAddress
+		}
+		if params.Tun.DNSHijack != nil {
+			general.Tun.DNSHijack = *params.Tun.DNSHijack
+		}
+		if params.Tun.Stack != nil {
+			general.Tun.Stack = *params.Tun.Stack
+		}
 	}
 
 	updateListeners()
+	return nil
 }
 
 func setupConfig(params *SetupParams) error {

@@ -78,7 +78,11 @@ func handleAction(action *Action, result ActionResult) {
 			result.error("invalid data type")
 			return
 		}
-		result.success(handleUpdateConfig([]byte(dataStr)))
+		if errText := handleUpdateConfig([]byte(dataStr)); errText != "" {
+			result.error(errText)
+			return
+		}
+		result.success("")
 		return
 	case setupConfigMethod:
 		if !dataIsStr {

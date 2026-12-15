@@ -1,0 +1,73 @@
+name: windows netstate check
+
+# Mini-CI for the Windows network-recovery fixes (services/helper netstate
+# + core updateConfig panic guard). The cargo and Go jobs run on every
+# relevant push/PR. The adapter job only *reads* state by default; tick
+# "live_dns_test" on a manual run to also let it change the runner VM
+# adapter's DNS, restore it through the real RESTORE_ADAPTER_SCRIPT from
+# netstate.rs, and verify the result (the original DNS is always put back
+# in a finally block). The same script runs locally on a real Windows
+# machine: scripts\windows_netstate_live_test.ps1 [-Live] [-MixedPort N].
+
+on:
+  workflow_dispatch:
+    inputs:
+      live_dns_test:
+        description: 'Modify the runner adapter DNS (restored afterwards) and verify the restore script live'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'services/helper/**'
+      - 'core/**'
+      - 'scripts/windows_netstate_live_test.ps1'
+      - '.github/workflows/windows-netstate-check.yaml'
+  push:
+    paths:
+      - 'services/helper/**'
+      - 'core/**'
+      - 'scripts/windows_netstate_live_test.ps1'
+      - '.github/workflows/windows-netstate-check.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  helper-cargo-test:
+    name: helper cargo test (windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo test (lock parsing normalization + restore script contract)
+        run: cargo test --manifest-path services/helper/Cargo.toml
+
+  core-go-test:
+    name: core go test (windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+          cache-dependency-path: core/go.sum
+      - name: go test ./... (includes updateConfig-before-setupConfig regression)
+        working-directory: core
+        run: |
+          $env:CGO_ENABLED = '0'
+          go test ./...
+
+  adapter-diagnostics-and-live-dns:
+    name: adapter DNS restore (live opt-in) + proxy diagnostics
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      # Windows PowerShell 5.1 on purpose: the ConvertFrom-Json nesting bug
+      # this guards against behaves differently (or not at all) in PS 7.
+      - name: netstate live test (diagnostics only unless live_dns_test is set)
+        shell: powershell
+        run: |
+          $scriptArgs = @('-ExecutionPolicy', 'Bypass', '-File', 'scripts\windows_netstate_live_test.ps1', '-MixedPort', '7890')
+          if ('${{ inputs.live_dns_test }}' -eq 'true') { $scriptArgs += '-Live' }
+          & powershell @scriptArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

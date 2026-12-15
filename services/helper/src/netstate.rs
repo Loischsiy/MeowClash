@@ -26,15 +26,168 @@ pub struct RecoveryMarker {
     pub status: String,
     pub restored: Vec<String>,
     pub errors: Vec<String>,
+    /// Non-fatal problems (for example a DNS read-back mismatch after a
+    /// successful Set). Warnings are recorded in the marker for diagnosis
+    /// but never make the recovery `partial` or block lock deletion.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 pub fn supported_schema(version: Option<u64>) -> bool {
     version == Some(1)
 }
 
+/// Flatten a `dns_servers` JSON value into a flat `Vec<String>`.
+///
+/// PowerShell's `ConvertTo-Json`/`ConvertFrom-Json` round-trip can nest the
+/// list (`[["208.67.222.222", "208.67.220.220"]]`) or collapse a single
+/// server to a bare string (`"192.168.1.1"`). Both shapes appear in locks
+/// written by older builds, so parsing normalizes them instead of silently
+/// comparing a nested array against real server strings. Any other entry
+/// type is a hard error with the offending value in the message.
+#[allow(dead_code)] // used by parse_tun_lock (Windows module + tests)
+fn flatten_dns_servers(value: Option<&serde_json::Value>) -> Result<Vec<String>, String> {
+    fn collect(value: &serde_json::Value, out: &mut Vec<String>) -> Result<(), String> {
+        match value {
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    collect(item, out)?;
+                }
+                Ok(())
+            }
+            serde_json::Value::String(server) => {
+                let server = server.trim();
+                if !server.is_empty() {
+                    out.push(server.to_owned());
+                }
+                Ok(())
+            }
+            serde_json::Value::Number(server) => {
+                out.push(server.to_string());
+                Ok(())
+            }
+            serde_json::Value::Null => Ok(()),
+            other => Err(format!("invalid dns_servers entry: {other}")),
+        }
+    }
+    let mut servers = Vec::new();
+    if let Some(value) = value {
+        collect(value, &mut servers)?;
+    }
+    Ok(servers)
+}
+
+/// Parse a TUN lock from raw JSON, normalizing the shapes older PowerShell
+/// captures produced (nested or scalar `dns_servers`, a single adapter
+/// emitted as a bare object instead of an array). Kept outside the Windows
+/// module so the normalization is unit-tested on every host OS.
+#[allow(dead_code)] // used by the Windows module on Windows hosts
+fn parse_tun_lock(bytes: &[u8]) -> Result<TunLock, String> {
+    let value: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("invalid lock JSON: {error}"))?;
+    let adapter_values: Vec<serde_json::Value> = match value.get("adapters") {
+        Some(serde_json::Value::Array(adapters)) => adapters.clone(),
+        Some(single @ serde_json::Value::Object(_)) => vec![single.clone()],
+        _ => Vec::new(),
+    };
+    let mut adapters = Vec::with_capacity(adapter_values.len());
+    for adapter in &adapter_values {
+        adapters.push(AdapterBackup {
+            name: adapter
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            guid: adapter
+                .get("guid")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            dhcp: adapter
+                .get("dhcp")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            dns_servers: flatten_dns_servers(adapter.get("dns_servers"))
+                .map_err(|error| format!("invalid adapter backup: {error}"))?,
+        });
+    }
+    let schema = value.get("schema_version").and_then(serde_json::Value::as_u64);
+    Ok(TunLock {
+        schema_version: schema.unwrap_or_default().min(u32::MAX as u64) as u32,
+        created_at: value
+            .get("created_at")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        os: value
+            .get("os")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        tun_device: value
+            .get("tun_device")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("MeowClash")
+            .to_owned(),
+        adapters,
+    })
+}
+
+/// PowerShell `Set-DnsClientServerAddress` restore for one adapter.
+///
+/// Inputs (environment): `MEOWCLASH_ADAPTER_GUID`, `MEOWCLASH_DHCP`,
+/// `MEOWCLASH_DNS_SERVERS` (JSON array of strings, possibly nested in locks
+/// written by older builds — normalized to a flat string list below).
+///
+/// Static-DNS branch: after a successful Set, the read-back is retried (the
+/// DNS client can lag right after boot). If every retry still mismatches,
+/// the script prints one `MEOWCLASH_DNS_VERIFY_MISMATCH expected:... got:...`
+/// line and exits 0 instead of throwing: Set already succeeded, and the
+/// read-back comparison has proven prone to false positives, so a mismatch
+/// must not keep the write-ahead lock (and recovery `partial`) alive.
+/// The Rust caller treats that sentinel as "restored with warning".
+#[allow(dead_code)] // used by the Windows module and tests on every host
+const RESTORE_ADAPTER_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$guid = '{' + $env:MEOWCLASH_ADAPTER_GUID.Trim('{}') + '}'
+$adapter = Get-NetAdapter | Where-Object { $_.InterfaceGuid.ToString().Trim('{}') -ieq $guid.Trim('{}') } | Select-Object -First 1
+if ($null -eq $adapter) { throw "Adapter $guid is not present" }
+# @(ConvertFrom-Json ...) keeps a nested Object[] as a single element in
+# Windows PowerShell 5.1, so 'expected' printed as System.Object[] and the
+# comparison against real server strings could never match. Flatten one
+# level (recursively harmless for already-flat lists) on both sides.
+$rawServers = ConvertFrom-Json -InputObject $env:MEOWCLASH_DNS_SERVERS
+$servers = @($rawServers | ForEach-Object { if ($_ -is [System.Array]) { $_ | ForEach-Object { [string]$_ } } else { [string]$_ } })
+$registryPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $guid
+$useDhcp = $env:MEOWCLASH_DHCP -eq 'true' -or $servers.Count -eq 0
+if ($useDhcp) {
+  Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses -ErrorAction Stop
+  $registry = Get-ItemProperty -LiteralPath $registryPath -ErrorAction SilentlyContinue
+  if (-not [string]::IsNullOrEmpty([string]$registry.NameServer)) { throw "Adapter $guid DNS is still statically configured" }
+} else {
+  Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses $servers -ErrorAction Stop
+  # Set-DnsClientServerAddress can succeed while an immediate read-back still
+  # returns the previous (or an empty) list, especially right after boot while
+  # NLA/DNS client are still initializing. Re-read a few times before judging.
+  $expected = @($servers | ForEach-Object { [string]$_ })
+  $expectedText = $expected -join ','
+  $actual = @()
+  $matched = $false
+  for ($attempt = 1; $attempt -le 5; $attempt++) {
+    $actual = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses | ForEach-Object { [string]$_ } })
+    if (-not (Compare-Object @($expected | Sort-Object) @($actual | Sort-Object))) { $matched = $true; break }
+    if ($attempt -lt 5) { Start-Sleep -Milliseconds 400 }
+  }
+  if (-not $matched) {
+    $actualText = $actual -join ','
+    Write-Output "MEOWCLASH_DNS_VERIFY_MISMATCH expected:$expectedText got:$actualText"
+  }
+}
+"#;
+
 #[cfg(target_os = "windows")]
 mod windows {
-    use super::{AdapterBackup, RecoveryMarker, TunLock};
+    use super::{parse_tun_lock, AdapterBackup, RecoveryMarker, TunLock, RESTORE_ADAPTER_SCRIPT};
     use std::env;
     use std::fs::{self, File, OpenOptions};
     use std::io::Write;
@@ -136,7 +289,7 @@ $adapters = @(
       if ($ip.InterfaceIndex -notin $physical) { return }
       $adapter = Get-NetAdapter -InterfaceIndex $ip.InterfaceIndex -ErrorAction SilentlyContinue
       if ($null -eq $adapter) { return }
-      $dns = @(Get-DnsClientServerAddress -InterfaceIndex $ip.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses })
+      $dns = @(Get-DnsClientServerAddress -InterfaceIndex $ip.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses | ForEach-Object { [string]$_ } })
       $registryPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{' + $adapter.InterfaceGuid.ToString().Trim('{}') + '}'
       $registry = Get-ItemProperty -LiteralPath $registryPath -ErrorAction SilentlyContinue
       [pscustomobject]@{
@@ -156,41 +309,13 @@ $adapters = @(
 } | ConvertTo-Json -Depth 6 -Compress
 "#;
         let output = powershell(SCRIPT, &[("MEOWCLASH_TUN_DEVICE", device)])?;
-        let lock: TunLock = serde_json::from_str(output.trim()).map_err(|error| error.to_string())?;
+        // Reuse the tolerant lock parser: a single captured DNS server can be
+        // emitted by PowerShell as a bare string (and a single adapter as a
+        // bare object), which a direct Vec<String> deserialize would reject.
+        let lock = parse_tun_lock(output.trim().as_bytes())?;
         if lock.adapters.is_empty() {
             return Err("no network adapters were captured; refusing to enable TUN".to_owned());
         }
-        Ok(lock)
-    }
-
-    fn parse_lock(bytes: &[u8]) -> Result<TunLock, String> {
-        let value: serde_json::Value = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("invalid lock JSON: {error}"))?;
-        let schema = value.get("schema_version").and_then(serde_json::Value::as_u64);
-        let adapters = value
-            .get("adapters")
-            .cloned()
-            .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
-        let lock = TunLock {
-            schema_version: schema.unwrap_or_default().min(u32::MAX as u64) as u32,
-            created_at: value
-                .get("created_at")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            os: value
-                .get("os")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            tun_device: value
-                .get("tun_device")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(APP_DEVICE)
-                .to_owned(),
-            adapters: serde_json::from_value(adapters)
-                .map_err(|error| format!("invalid adapter backup: {error}"))?,
-        };
         Ok(lock)
     }
 
@@ -199,11 +324,11 @@ $adapters = @(
         let backup = lock_backup_path();
         if primary.exists() {
             let bytes = fs::read(&primary).map_err(|error| error.to_string())?;
-            return match parse_lock(&bytes) {
+            return match parse_tun_lock(&bytes) {
                 Ok(lock) => Ok(Some(lock)),
                 Err(primary_error) if backup.exists() => {
                     let backup_bytes = fs::read(backup).map_err(|error| error.to_string())?;
-                    parse_lock(&backup_bytes)
+                    parse_tun_lock(&backup_bytes)
                         .map(Some)
                         .map_err(|backup_error| format!("{primary_error}; backup: {backup_error}"))
                 }
@@ -213,40 +338,26 @@ $adapters = @(
         if backup.exists() {
             return fs::read(backup)
                 .map_err(|error| error.to_string())
-                .and_then(|bytes| parse_lock(&bytes).map(Some));
+                .and_then(|bytes| parse_tun_lock(&bytes).map(Some));
         }
         Ok(None)
     }
 
-    const RESTORE_ADAPTER_SCRIPT: &str = r#"
-$ErrorActionPreference = 'Stop'
-$guid = '{' + $env:MEOWCLASH_ADAPTER_GUID.Trim('{}') + '}'
-$adapter = Get-NetAdapter | Where-Object { $_.InterfaceGuid.ToString().Trim('{}') -ieq $guid.Trim('{}') } | Select-Object -First 1
-if ($null -eq $adapter) { throw "Adapter $guid is not present" }
-$servers = @(ConvertFrom-Json -InputObject $env:MEOWCLASH_DNS_SERVERS)
-$registryPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $guid
-$useDhcp = $env:MEOWCLASH_DHCP -eq 'true' -or $servers.Count -eq 0
-if ($useDhcp) {
-  Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses -ErrorAction Stop
-  $registry = Get-ItemProperty -LiteralPath $registryPath -ErrorAction SilentlyContinue
-  if (-not [string]::IsNullOrEmpty([string]$registry.NameServer)) { throw "Adapter $guid DNS is still statically configured" }
-} else {
-  Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @($servers) -ErrorAction Stop
-  # Set-DnsClientServerAddress can succeed while an immediate read-back still
-  # returns the previous (or an empty) list, especially right after boot while
-  # NLA/DNS client are still initializing. Re-read a few times before failing.
-  $actual = @()
-  $matched = $false
-  for ($attempt = 1; $attempt -le 5; $attempt++) {
-    $actual = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses })
-    if (-not (Compare-Object @($servers | Sort-Object) @($actual | Sort-Object))) { $matched = $true; break }
-    if ($attempt -lt 5) { Start-Sleep -Milliseconds 400 }
-  }
-  if (-not $matched) { throw "Adapter $guid DNS servers did not match the backup (expected: $($servers -join ','), got: $($actual -join ','))" }
-}
-"#;
+    /// Sentinel printed by `RESTORE_ADAPTER_SCRIPT` when the static-DNS Set
+    /// succeeded (exit code 0) but the verified read-back still mismatched
+    /// after all retries. See the script constant for the rationale.
+    const DNS_VERIFY_MISMATCH_PREFIX: &str = "MEOWCLASH_DNS_VERIFY_MISMATCH ";
 
-    fn restore_adapter(adapter: &AdapterBackup, dhcp_only: bool) -> Result<(), String> {
+    enum RestoreOutcome {
+        Restored,
+        RestoredWithMismatch(String),
+    }
+
+    fn restore_adapter(
+        adapter: &AdapterBackup,
+        dhcp_only: bool,
+        log: &dyn Fn(String),
+    ) -> Result<RestoreOutcome, String> {
         if adapter.guid.is_empty() {
             return Err(format!("{} has no adapter GUID", adapter.name));
         }
@@ -258,7 +369,18 @@ if ($useDhcp) {
                 adapter.dns_servers.join(",")
             )
         })?;
-        powershell(
+        // Debug-log the exact value handed to PowerShell: a flat JSON array
+        // of strings (`dns_servers` is a Vec<String> by type, and lock
+        // parsing normalizes nested/scalar shapes into that same flat list).
+        let dns_env = if dhcp_only { "[]" } else { dns.as_str() };
+        log_line(
+            log,
+            format!(
+                "debug: restore_adapter {} ({}) MEOWCLASH_DNS_SERVERS={dns_env} dhcp_only={dhcp_only}",
+                adapter.name, adapter.guid
+            ),
+        );
+        let output = powershell(
             RESTORE_ADAPTER_SCRIPT,
             &[
                 ("MEOWCLASH_ADAPTER_GUID", adapter.guid.as_str()),
@@ -270,10 +392,7 @@ if ($useDhcp) {
                         "false"
                     },
                 ),
-                (
-                    "MEOWCLASH_DNS_SERVERS",
-                    if dhcp_only { "[]" } else { dns.as_str() },
-                ),
+                ("MEOWCLASH_DNS_SERVERS", dns_env),
             ],
         )
         .map_err(|error| {
@@ -282,7 +401,12 @@ if ($useDhcp) {
                 adapter.name, adapter.guid
             )
         })?;
-        Ok(())
+        for line in output.lines() {
+            if let Some(detail) = line.trim().strip_prefix(DNS_VERIFY_MISMATCH_PREFIX) {
+                return Ok(RestoreOutcome::RestoredWithMismatch(detail.trim().to_owned()));
+            }
+        }
+        Ok(RestoreOutcome::Restored)
     }
 
     fn core_process_running() -> bool {
@@ -346,7 +470,12 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
         atomic_write(&marker_path(), &data, true)
     }
 
-    fn marker(status: &str, restored: Vec<String>, errors: Vec<String>) -> RecoveryMarker {
+    fn marker(
+        status: &str,
+        restored: Vec<String>,
+        errors: Vec<String>,
+        warnings: Vec<String>,
+    ) -> RecoveryMarker {
         let timestamp = powershell(
             "[DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')",
             &[],
@@ -363,6 +492,7 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
             status: status.to_owned(),
             restored,
             errors,
+            warnings,
         }
     }
 
@@ -397,7 +527,7 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
             Ok(Some(lock)) => lock,
             Ok(None) => return Ok(None),
             Err(error) => {
-                let report = marker("failed", Vec::new(), vec![error.clone()]);
+                let report = marker("failed", Vec::new(), vec![error.clone()], Vec::new());
                 let _ = save_marker(&report);
                 log_line(log, format!("invalid lock removed without touching unlisted adapters: {error}"));
                 if lock_path().exists() {
@@ -417,29 +547,46 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
         }
         let mut restored = Vec::new();
         let mut errors = Vec::new();
+        let mut warnings = Vec::new();
         if lock.adapters.is_empty() {
             errors.push("lock contains no adapters; no network interfaces were changed".to_owned());
         }
         for adapter in &lock.adapters {
             let dhcp_only = !supported;
-            match restore_adapter(adapter, dhcp_only) {
-                Ok(()) => {
-                    let action = if dhcp_only || adapter.dhcp || adapter.dns_servers.is_empty() {
-                        "DNS reset to DHCP"
-                    } else {
-                        "static DNS restored"
-                    };
+            let action = if dhcp_only || adapter.dhcp || adapter.dns_servers.is_empty() {
+                "DNS reset to DHCP"
+            } else {
+                "static DNS restored"
+            };
+            match restore_adapter(adapter, dhcp_only, log) {
+                Ok(RestoreOutcome::Restored) => {
                     restored.push(format!("{}: {action}", adapter.name));
                     log_line(log, format!("{} — {action}", adapter.name));
                 }
+                Ok(RestoreOutcome::RestoredWithMismatch(detail)) => {
+                    // The Set exited 0, so the backup DNS was applied; only
+                    // the read-back comparison disagreed. Record the mismatch
+                    // as a warning (marker + log) but count the adapter as
+                    // restored: keeping the lock for this has already proven
+                    // to loop forever on false positives.
+                    let warning = format!(
+                        "{} ({}) DNS verification after Set mismatch ({detail}); treated as restored",
+                        adapter.name, adapter.guid
+                    );
+                    log_line(log, format!("warning: {warning}"));
+                    warnings.push(warning);
+                    restored.push(format!(
+                        "{}: {action} (warning: verification mismatch {detail})",
+                        adapter.name
+                    ));
+                }
                 Err(error) => {
-                    // restore_adapter errors already carry the adapter name,
-                    // GUID and (for static DNS) expected/actual servers; only
-                    // classify which stage failed so a partial report says
-                    // whether the Set itself or the verification read-back did.
-                    let stage = if error.contains("did not match the backup") {
-                        "DNS verification after Set failed"
-                    } else if error.contains("still statically configured") {
+                    // restore_adapter errors already carry the adapter name
+                    // and GUID; classify which stage failed so a partial
+                    // report says whether the Set/reset itself failed or the
+                    // DHCP-reset verification did. (A static-DNS verification
+                    // mismatch no longer reaches this branch — see above.)
+                    let stage = if error.contains("still statically configured") {
                         "DNS verification after DHCP reset failed"
                     } else {
                         "DNS restore (Set-DnsClientServerAddress/reset) failed"
@@ -455,7 +602,12 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
         if supported {
             errors.extend(cleanup_leftovers(&lock.tun_device, log));
         }
-        let report = marker(if errors.is_empty() { "restored" } else { "partial" }, restored, errors);
+        let report = marker(
+            if errors.is_empty() { "restored" } else { "partial" },
+            restored,
+            errors,
+            warnings,
+        );
         save_marker(&report)?;
         if report.status == "restored" {
             if lock_path().exists() {
@@ -484,9 +636,22 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
         }
         let mut errors = Vec::new();
         for adapter in &lock.adapters {
-            if let Err(error) = restore_adapter(adapter, false) {
-                // Already carries adapter name, GUID and expected/actual DNS.
-                errors.push(error);
+            match restore_adapter(adapter, false, log) {
+                Ok(RestoreOutcome::Restored) => {}
+                Ok(RestoreOutcome::RestoredWithMismatch(detail)) => {
+                    // Set succeeded; only the read-back disagreed. Log the
+                    // expected/actual detail and delete the lock like a
+                    // clean restore instead of looping on the next cycle.
+                    log_line(
+                        log,
+                        format!(
+                            "warning: {} ({}) DNS verification after Set mismatch ({detail}); treated as restored",
+                            adapter.name, adapter.guid
+                        ),
+                    );
+                }
+                // Already carries adapter name and GUID.
+                Err(error) => errors.push(error),
             }
         }
         if let Err(error) = flush_dns(log) {
@@ -552,25 +717,6 @@ if ($null -ne $adapter) {
         Ok(Some(value))
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::RESTORE_ADAPTER_SCRIPT;
-
-        #[test]
-        fn restore_adapter_retries_dns_verification_with_diagnostics() {
-            // Static-DNS verification must re-read instead of trusting the
-            // first (possibly stale) read-back right after Set.
-            assert!(
-                RESTORE_ADAPTER_SCRIPT.contains("for ($attempt = 1; $attempt -le 5; $attempt++)")
-            );
-            assert!(RESTORE_ADAPTER_SCRIPT.contains("Start-Sleep -Milliseconds 400"));
-            assert!(RESTORE_ADAPTER_SCRIPT.contains("did not match the backup (expected:"));
-            assert!(RESTORE_ADAPTER_SCRIPT.contains("got:"));
-            // DHCP branch semantics are unchanged.
-            assert!(RESTORE_ADAPTER_SCRIPT.contains("-ResetServerAddresses"));
-            assert!(RESTORE_ADAPTER_SCRIPT.contains("DNS is still statically configured"));
-        }
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -608,7 +754,7 @@ pub fn read_marker() -> Result<Option<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{supported_schema, AdapterBackup, TunLock};
+    use super::{parse_tun_lock, supported_schema, AdapterBackup, TunLock, RESTORE_ADAPTER_SCRIPT};
 
     #[test]
     fn lock_schema_round_trips() {
@@ -637,5 +783,85 @@ mod tests {
         assert!(!supported_schema(Some(2)));
         assert!(!supported_schema(None));
         assert!(serde_json::from_str::<TunLock>("not json").is_err());
+    }
+
+    fn lock_json(dns_servers: &str) -> String {
+        format!(
+            r#"{{"schema_version":1,"created_at":"2026-12-16T21:35:00Z","os":"windows","tun_device":"MeowClash","adapters":[{{"name":"Ethernet","guid":"{{A8B7D947-0000-0000-0000-000000000000}}","dhcp":false,"dns_servers":{dns_servers}}}]}}"#
+        )
+    }
+
+    #[test]
+    fn lock_with_nested_dns_array_is_unwrapped() {
+        // Locks from the broken build nested the servers one level deep;
+        // PowerShell then compared System.Object[] against real strings and
+        // verification could never pass. Parsing must unwrap to a flat list.
+        let lock = parse_tun_lock(lock_json(r#"[["208.67.222.222","208.67.220.220"]]"#).as_bytes())
+            .unwrap();
+        assert_eq!(
+            lock.adapters[0].dns_servers,
+            vec!["208.67.222.222".to_owned(), "208.67.220.220".to_owned()]
+        );
+    }
+
+    #[test]
+    fn lock_with_flat_dns_array_is_kept_flat() {
+        let lock = parse_tun_lock(lock_json(r#"["208.67.222.222","208.67.220.220"]"#).as_bytes())
+            .unwrap();
+        assert_eq!(
+            lock.adapters[0].dns_servers,
+            vec!["208.67.222.222".to_owned(), "208.67.220.220".to_owned()]
+        );
+        // The value handed to PowerShell as MEOWCLASH_DNS_SERVERS must be a
+        // flat JSON array of strings, never a nested one.
+        assert_eq!(
+            serde_json::to_string(&lock.adapters[0].dns_servers).unwrap(),
+            r#"["208.67.222.222","208.67.220.220"]"#
+        );
+    }
+
+    #[test]
+    fn lock_with_single_dns_string_is_wrapped() {
+        // PowerShell collapses a one-server list to a bare string in JSON.
+        let lock = parse_tun_lock(lock_json(r#""192.168.1.1""#).as_bytes()).unwrap();
+        assert_eq!(lock.adapters[0].dns_servers, vec!["192.168.1.1".to_owned()]);
+    }
+
+    #[test]
+    fn lock_with_single_adapter_object_is_wrapped() {
+        // PowerShell also emits a lone adapter as a bare object, not an array.
+        let json = r#"{"schema_version":1,"created_at":"2026-12-16T21:35:00Z","os":"windows","tun_device":"MeowClash","adapters":{"name":"Ethernet","guid":"{A8B7D947-0000-0000-0000-000000000000}","dhcp":true,"dns_servers":[]}}"#;
+        let lock = parse_tun_lock(json.as_bytes()).unwrap();
+        assert_eq!(lock.adapters.len(), 1);
+        assert!(lock.adapters[0].dhcp);
+        assert!(lock.adapters[0].dns_servers.is_empty());
+    }
+
+    #[test]
+    fn lock_with_invalid_dns_entry_is_rejected() {
+        let error = parse_tun_lock(lock_json(r#"[{"server":"208.67.222.222"}]"#).as_bytes())
+            .unwrap_err();
+        assert!(error.contains("invalid dns_servers entry"), "{error}");
+    }
+
+    #[test]
+    fn restore_script_normalizes_and_softens_dns_verification() {
+        // Both sides are flattened to plain strings before comparing, so a
+        // nested expected list can no longer print/compare as System.Object[].
+        assert!(RESTORE_ADAPTER_SCRIPT.contains("if ($_ -is [System.Array])"));
+        assert!(RESTORE_ADAPTER_SCRIPT.contains("$expectedText = $expected -join ','"));
+        assert!(RESTORE_ADAPTER_SCRIPT.contains("$actualText = $actual -join ','"));
+        // Read-back retries instead of trusting the first (possibly stale) read.
+        assert!(
+            RESTORE_ADAPTER_SCRIPT.contains("for ($attempt = 1; $attempt -le 5; $attempt++)")
+        );
+        assert!(RESTORE_ADAPTER_SCRIPT.contains("Start-Sleep -Milliseconds 400"));
+        // A mismatch after a successful Set is a warning sentinel (exit 0),
+        // not a thrown error that keeps the lock and marks recovery partial.
+        assert!(RESTORE_ADAPTER_SCRIPT.contains("MEOWCLASH_DNS_VERIFY_MISMATCH expected:"));
+        assert!(!RESTORE_ADAPTER_SCRIPT.contains("did not match the backup"));
+        // DHCP branch semantics are unchanged.
+        assert!(RESTORE_ADAPTER_SCRIPT.contains("-ResetServerAddresses"));
+        assert!(RESTORE_ADAPTER_SCRIPT.contains("DNS is still statically configured"));
     }
 }

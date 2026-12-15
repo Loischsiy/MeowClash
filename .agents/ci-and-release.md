@@ -23,6 +23,7 @@ Router: `AGENTS.md`.
   and Linux (x64 + ARM64), cross-builds the desktop Go cores, runs `flutter analyze`, `flutter test`,
   the Python tests and `flutter test test/desktop_native_js_test.dart`, and compiles both iOS targets
   unsigned on a macOS/Xcode runner. There is no `test.yaml`.
+- `.github/workflows/windows-netstate-check.yaml` — mini-CI for the Windows network-recovery fixes: `cargo test` for `services/helper` and `go test ./...` for `core/` on `windows-2022`, plus a diagnostics/live job driven by `scripts/windows_netstate_live_test.ps1`. The adapter job is read-only by default; its live DNS mutation (restored in a `finally`) runs only when the `live_dns_test` workflow-dispatch input is set. The same script runs standalone on a real Windows machine.
 - `.github/workflows/build.yaml` — triggers on tags `v*` or manual `workflow_dispatch`.
 - `.github/workflows/release-all.yaml` — release-all workflow.
 - `.github/workflows/nixos.yaml` — NixOS verification. Runs on pushes/PRs touching Nix-relevant paths,

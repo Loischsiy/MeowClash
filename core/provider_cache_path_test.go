@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/metacubex/mihomo/component/profile/cachefile"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -34,10 +37,34 @@ func initProviderCacheHome(t *testing.T) string {
 	C.SetHomeDir(home)
 	isInit = true
 	t.Cleanup(func() {
+		// Registered after t.TempDir(), so this runs BEFORE its RemoveAll
+		// cleanup (LIFO) — exactly when the cache DB must be released.
+		if runtime.GOOS == "windows" {
+			closeCacheFileUnder(home)
+		}
 		isInit = prevInit
 		C.SetHomeDir(prevHome)
 	})
 	return home
+}
+
+// On Windows the mihomo profile cache (cache.db, bbolt) is a process-wide
+// singleton opened under the first home that touches it; while it is open
+// the file cannot be unlinked and t.TempDir() cleanup fails. Close it when
+// it lives under this test's home. A closed bbolt DB only makes later cache
+// reads return empty/errors (no panic), which the other tests tolerate.
+func closeCacheFileUnder(home string) {
+	cachePath := filepath.Join(home, "cache.db")
+	if _, err := os.Stat(cachePath); err != nil {
+		return
+	}
+	cache := cachefile.Cache()
+	if cache == nil || cache.DB == nil {
+		return
+	}
+	if filepath.Clean(cache.DB.Path()) == filepath.Clean(cachePath) {
+		_ = cache.Close()
+	}
 }
 
 // Run with UPDATE_GOLDEN=1 to regenerate test/fixtures/provider_cache_paths.json,
@@ -76,7 +103,12 @@ func TestProviderCachePathGolden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("golden missing (run with UPDATE_GOLDEN=1): %v", err)
 	}
-	if string(want) != string(encoded) {
+	// A Windows checkout may materialize the golden file with CRLF endings
+	// (core.autocrlf); compare line endings tolerantly instead of failing on
+	// invisible \r differences.
+	normalizedWant := strings.ReplaceAll(string(want), "\r\n", "\n")
+	normalizedGot := strings.ReplaceAll(string(encoded), "\r\n", "\n")
+	if normalizedWant != normalizedGot {
 		t.Fatalf("golden mismatch, regenerate with UPDATE_GOLDEN=1\nwant:\n%s\ngot:\n%s", want, encoded)
 	}
 }

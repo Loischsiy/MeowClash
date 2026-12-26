@@ -60,7 +60,7 @@ let
 
     src = lib.cleanSource ../core;
 
-    vendorHash = "sha256-Xw9Rcus14OdT+lPJQCRbtsrMRrToB9fFGwo/Wvmgo+I=";
+    vendorHash = "sha256-6CkfhjkC8NV4ZzjfYV4ZnXAgTtkkRD+tzNZRbtAxHdM=";
 
     env.CGO_ENABLED = "0";
 

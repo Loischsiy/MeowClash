@@ -83,8 +83,8 @@ fn flatten_dns_servers(value: Option<&serde_json::Value>) -> Result<Vec<String>,
 /// module so the normalization is unit-tested on every host OS.
 #[allow(dead_code)] // used by the Windows module on Windows hosts
 fn parse_tun_lock(bytes: &[u8]) -> Result<TunLock, String> {
-    let value: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|error| format!("invalid lock JSON: {error}"))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| format!("invalid lock JSON: {error}"))?;
     let adapter_values: Vec<serde_json::Value> = match value.get("adapters") {
         Some(serde_json::Value::Array(adapters)) => adapters.clone(),
         Some(single @ serde_json::Value::Object(_)) => vec![single.clone()],
@@ -111,7 +111,9 @@ fn parse_tun_lock(bytes: &[u8]) -> Result<TunLock, String> {
                 .map_err(|error| format!("invalid adapter backup: {error}"))?,
         });
     }
-    let schema = value.get("schema_version").and_then(serde_json::Value::as_u64);
+    let schema = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64);
     Ok(TunLock {
         schema_version: schema.unwrap_or_default().min(u32::MAX as u64) as u32,
         created_at: value
@@ -153,11 +155,14 @@ $guid = '{' + $env:MEOWCLASH_ADAPTER_GUID.Trim('{}') + '}'
 $adapter = Get-NetAdapter | Where-Object { $_.InterfaceGuid.ToString().Trim('{}') -ieq $guid.Trim('{}') } | Select-Object -First 1
 if ($null -eq $adapter) { throw "Adapter $guid is not present" }
 # @(ConvertFrom-Json ...) keeps a nested Object[] as a single element in
-# Windows PowerShell 5.1, so 'expected' printed as System.Object[] and the
-# comparison against real server strings could never match. Flatten one
-# level (recursively harmless for already-flat lists) on both sides.
-$rawServers = ConvertFrom-Json -InputObject $env:MEOWCLASH_DNS_SERVERS
-$servers = @($rawServers | ForEach-Object { if ($_ -is [System.Array]) { $_ | ForEach-Object { [string]$_ } } else { [string]$_ } })
+# Windows PowerShell 5.1. Unwrap it before passing the addresses to Set.
+function Expand-DnsServers($Items) {
+  foreach ($item in $Items) {
+    if ($item -is [System.Array]) { Expand-DnsServers $item }
+    elseif ($item) { [string]$item }
+  }
+}
+$servers = @(Expand-DnsServers (ConvertFrom-Json -InputObject $env:MEOWCLASH_DNS_SERVERS))
 $registryPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $guid
 $useDhcp = $env:MEOWCLASH_DHCP -eq 'true' -or $servers.Count -eq 0
 if ($useDhcp) {
@@ -167,27 +172,38 @@ if ($useDhcp) {
 } else {
   Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses $servers -ErrorAction Stop
   # Set-DnsClientServerAddress can succeed while an immediate read-back still
-  # returns the previous (or an empty) list, especially right after boot while
-  # NLA/DNS client are still initializing. Re-read a few times before judging.
-  $expected = @($servers | ForEach-Object { [string]$_ })
+  # returns a previous or empty list, or fails while the DNS client starts.
+  $expected = @($servers | Sort-Object)
   $expectedText = $expected -join ','
   $actual = @()
   $matched = $false
   for ($attempt = 1; $attempt -le 5; $attempt++) {
-    $actual = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses | ForEach-Object { [string]$_ } })
-    if (-not (Compare-Object @($expected | Sort-Object) @($actual | Sort-Object))) { $matched = $true; break }
+    $readError = ''
+    try {
+      $actual = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction Stop |
+        ForEach-Object { Expand-DnsServers $_.ServerAddresses } |
+        Sort-Object)
+    } catch {
+      $actual = @()
+      $readError = ' (DNS read failed: ' + $_.Exception.GetType().Name + ')'
+    }
+    if ($actual.Count -eq $expected.Count -and -not (Compare-Object $expected $actual)) { $matched = $true; break }
     if ($attempt -lt 5) { Start-Sleep -Milliseconds 400 }
   }
   if (-not $matched) {
     $actualText = $actual -join ','
-    Write-Output "MEOWCLASH_DNS_VERIFY_MISMATCH expected:$expectedText got:$actualText"
+    Write-Output "MEOWCLASH_DNS_VERIFY_MISMATCH expected:$expectedText got:$actualText$readError"
   }
 }
 "#;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(test, allow(dead_code))]
 mod windows {
+    #[cfg(test)]
+    use super::tests::{core_process_running, flush_dns, root};
     use super::{parse_tun_lock, AdapterBackup, RecoveryMarker, TunLock, RESTORE_ADAPTER_SCRIPT};
+    #[cfg(not(test))]
     use std::env;
     use std::fs::{self, File, OpenOptions};
     use std::io::Write;
@@ -197,6 +213,7 @@ mod windows {
 
     const APP_DEVICE: &str = "MeowClash";
 
+    #[cfg(not(test))]
     fn root() -> PathBuf {
         env::var_os("PROGRAMDATA")
             .map(PathBuf::from)
@@ -229,8 +246,25 @@ mod windows {
     }
 
     fn powershell(script: &str, envs: &[(&str, &str)]) -> Result<String, String> {
-        let mut command = Command::new("powershell.exe");
-        command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]);
+        #[cfg(test)]
+        let script = if script == RESTORE_ADAPTER_SCRIPT {
+            &include_str!("../../../test/windows_netstate_mock.ps1")
+                .replace("# RESTORE_ADAPTER_SCRIPT", script)
+        } else {
+            script
+        };
+        let mut command = Command::new(if cfg!(windows) {
+            "powershell.exe"
+        } else {
+            "pwsh"
+        });
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ]);
         for (key, value) in envs {
             command.env(key, value);
         }
@@ -396,19 +430,27 @@ $adapters = @(
             ],
         )
         .map_err(|error| {
+            let expected = if dhcp_only || adapter.dhcp || adapter.dns_servers.is_empty() {
+                "DHCP".to_owned()
+            } else {
+                adapter.dns_servers.join(",")
+            };
             format!(
-                "{} ({}) DNS restore failed: {error}",
+                "{} ({}) DNS restore failed (expected: {expected}): {error}",
                 adapter.name, adapter.guid
             )
         })?;
         for line in output.lines() {
             if let Some(detail) = line.trim().strip_prefix(DNS_VERIFY_MISMATCH_PREFIX) {
-                return Ok(RestoreOutcome::RestoredWithMismatch(detail.trim().to_owned()));
+                return Ok(RestoreOutcome::RestoredWithMismatch(
+                    detail.trim().to_owned(),
+                ));
             }
         }
         Ok(RestoreOutcome::Restored)
     }
 
+    #[cfg(not(test))]
     fn core_process_running() -> bool {
         match Command::new("tasklist")
             .args(["/FI", "IMAGENAME eq MeowClashCore.exe", "/FO", "CSV", "/NH"])
@@ -421,7 +463,10 @@ $adapters = @(
 
     fn cleanup_leftovers(device: &str, log: &dyn Fn(String)) -> Vec<String> {
         if core_process_running() {
-            log_line(log, "skipped TUN route/device cleanup because a core process is running");
+            log_line(
+                log,
+                "skipped TUN route/device cleanup because a core process is running",
+            );
             return Vec::new();
         }
         const SCRIPT: &str = r#"
@@ -439,16 +484,23 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
 "#;
         match powershell(SCRIPT, &[("MEOWCLASH_TUN_DEVICE", device)]) {
             Ok(_) => {
-                log_line(log, format!("checked stale routes and adapter named '{device}'"));
+                log_line(
+                    log,
+                    format!("checked stale routes and adapter named '{device}'"),
+                );
                 Vec::new()
             }
             Err(error) => {
-                log_line(log, format!("leftover route/device cleanup failed: {error}"));
+                log_line(
+                    log,
+                    format!("leftover route/device cleanup failed: {error}"),
+                );
                 vec![format!("TUN cleanup: {error}")]
             }
         }
     }
 
+    #[cfg(not(test))]
     fn flush_dns(log: &dyn Fn(String)) -> Result<(), String> {
         let result = Command::new("ipconfig")
             .arg("/flushdns")
@@ -476,17 +528,14 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
         errors: Vec<String>,
         warnings: Vec<String>,
     ) -> RecoveryMarker {
-        let timestamp = powershell(
-            "[DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')",
-            &[],
-        )
-        .map(|value| value.trim().to_owned())
-        .unwrap_or_else(|_| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_secs().to_string())
-                .unwrap_or_default()
-        });
+        let timestamp = powershell("[DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')", &[])
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_else(|_| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|duration| duration.as_secs().to_string())
+                    .unwrap_or_default()
+            });
         RecoveryMarker {
             timestamp,
             status: status.to_owned(),
@@ -496,13 +545,20 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
         }
     }
 
-    pub fn prepare(device: &str, allow_active_lock: bool, log: &dyn Fn(String)) -> Result<(), String> {
+    pub fn prepare(
+        device: &str,
+        allow_active_lock: bool,
+        log: &dyn Fn(String),
+    ) -> Result<(), String> {
         if let Some(lock) = read_lock()? {
             if allow_active_lock
                 && super::supported_schema(Some(lock.schema_version as u64))
                 && lock.tun_device == device
             {
-                log_line(log, "existing write-ahead lock retained for the active TUN session");
+                log_line(
+                    log,
+                    "existing write-ahead lock retained for the active TUN session",
+                );
                 return Ok(());
             }
             return Err("an unsupported TUN lock must be recovered before enabling TUN".to_owned());
@@ -514,7 +570,13 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
             let _ = fs::remove_file(lock_path());
             return Err(error);
         }
-        log_line(log, format!("durable TUN backup saved for {} adapters", lock.adapters.len()));
+        log_line(
+            log,
+            format!(
+                "durable TUN backup saved for {} adapters",
+                lock.adapters.len()
+            ),
+        );
         Ok(())
     }
 
@@ -522,16 +584,23 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
         if !has_lock() {
             return Ok(None);
         }
-        log_line(log, "write-ahead lock found; restoring the previous network state");
+        log_line(
+            log,
+            "write-ahead lock found; restoring the previous network state",
+        );
         let lock = match read_lock() {
             Ok(Some(lock)) => lock,
             Ok(None) => return Ok(None),
             Err(error) => {
                 let report = marker("failed", Vec::new(), vec![error.clone()], Vec::new());
                 let _ = save_marker(&report);
-                log_line(log, format!("invalid lock removed without touching unlisted adapters: {error}"));
+                log_line(
+                    log,
+                    format!("invalid lock removed without touching unlisted adapters: {error}"),
+                );
                 if lock_path().exists() {
-                    fs::remove_file(lock_path()).map_err(|remove_error| remove_error.to_string())?;
+                    fs::remove_file(lock_path())
+                        .map_err(|remove_error| remove_error.to_string())?;
                 }
                 if lock_backup_path().exists() {
                     fs::remove_file(lock_backup_path())
@@ -541,9 +610,16 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
             }
         };
 
-        let supported = super::supported_schema(Some(lock.schema_version as u64)) && lock.os == "windows";
+        let supported =
+            super::supported_schema(Some(lock.schema_version as u64)) && lock.os == "windows";
         if !supported {
-            log_line(log, format!("unsupported lock schema {}; resetting listed adapters to DHCP", lock.schema_version));
+            log_line(
+                log,
+                format!(
+                    "unsupported lock schema {}; resetting listed adapters to DHCP",
+                    lock.schema_version
+                ),
+            );
         }
         let mut restored = Vec::new();
         let mut errors = Vec::new();
@@ -588,6 +664,8 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
                     // mismatch no longer reaches this branch — see above.)
                     let stage = if error.contains("still statically configured") {
                         "DNS verification after DHCP reset failed"
+                    } else if error.contains("is not present") {
+                        "DNS restore adapter missing"
                     } else {
                         "DNS restore (Set-DnsClientServerAddress/reset) failed"
                     };
@@ -603,7 +681,11 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
             errors.extend(cleanup_leftovers(&lock.tun_device, log));
         }
         let report = marker(
-            if errors.is_empty() { "restored" } else { "partial" },
+            if errors.is_empty() {
+                "restored"
+            } else {
+                "partial"
+            },
             restored,
             errors,
             warnings,
@@ -630,9 +712,13 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
     }
 
     pub fn finish(log: &dyn Fn(String)) -> Result<(), String> {
-        let Some(lock) = read_lock()? else { return Ok(()) };
+        let Some(lock) = read_lock()? else {
+            return Ok(());
+        };
         if !super::supported_schema(Some(lock.schema_version as u64)) || lock.os != "windows" {
-            return Err("unsupported TUN lock; use boot recovery before finishing the session".to_owned());
+            return Err(
+                "unsupported TUN lock; use boot recovery before finishing the session".to_owned(),
+            );
         }
         let mut errors = Vec::new();
         for adapter in &lock.adapters {
@@ -664,10 +750,16 @@ if ($null -ne $adapter -and $adapter.Status -ne 'Up') {
             if lock_backup_path().exists() {
                 fs::remove_file(lock_backup_path()).map_err(|error| error.to_string())?;
             }
-            log_line(log, "TUN stopped; backed-up DNS verified by successful restore and lock deleted");
+            log_line(log, "TUN stopped; backed-up DNS restored and lock deleted");
             Ok(())
         } else {
-            log_line(log, format!("TUN restore incomplete; keeping lock: {}", errors.join("; ")));
+            log_line(
+                log,
+                format!(
+                    "TUN restore incomplete; keeping lock: {}",
+                    errors.join("; ")
+                ),
+            );
             Err(errors.join("; "))
         }
     }
@@ -702,7 +794,8 @@ if ($null -ne $adapter) {
 [pscustomobject]@{ adapter = ($null -ne $adapter); default_route = $route } | ConvertTo-Json -Compress
 "#;
         let output = powershell(SCRIPT, &[("MEOWCLASH_TUN_DEVICE", device)])?;
-        let value: serde_json::Value = serde_json::from_str(output.trim()).map_err(|error| error.to_string())?;
+        let value: serde_json::Value =
+            serde_json::from_str(output.trim()).map_err(|error| error.to_string())?;
         Ok(value["adapter"].as_bool() == Some(true)
             && value["default_route"].as_bool() == Some(true))
     }
@@ -716,7 +809,6 @@ if ($null -ne $adapter) {
         fs::remove_file(path).map_err(|error| error.to_string())?;
         Ok(Some(value))
     }
-
 }
 
 #[cfg(target_os = "windows")]
@@ -728,7 +820,11 @@ pub fn recover(_log: &dyn Fn(String)) -> Result<Option<RecoveryMarker>, String> 
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn prepare(_device: &str, _allow_active_lock: bool, _log: &dyn Fn(String)) -> Result<(), String> {
+pub fn prepare(
+    _device: &str,
+    _allow_active_lock: bool,
+    _log: &dyn Fn(String),
+) -> Result<(), String> {
     Ok(())
 }
 
@@ -754,7 +850,25 @@ pub fn read_marker() -> Result<Option<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_tun_lock, supported_schema, AdapterBackup, TunLock, RESTORE_ADAPTER_SCRIPT};
+    use super::{
+        parse_tun_lock, supported_schema, windows, AdapterBackup, RecoveryMarker, TunLock,
+    };
+    use std::cell::RefCell;
+    use std::fs;
+    use std::path::PathBuf;
+
+    // Run the real lock/marker code without touching the host's network or ProgramData.
+    pub(super) fn root() -> PathBuf {
+        std::env::temp_dir().join(format!("meowclash-netstate-{}", std::process::id()))
+    }
+
+    pub(super) fn core_process_running() -> bool {
+        true
+    }
+
+    pub(super) fn flush_dns(_: &dyn Fn(String)) -> Result<(), String> {
+        Ok(())
+    }
 
     #[test]
     fn lock_schema_round_trips() {
@@ -806,8 +920,8 @@ mod tests {
 
     #[test]
     fn lock_with_flat_dns_array_is_kept_flat() {
-        let lock = parse_tun_lock(lock_json(r#"["208.67.222.222","208.67.220.220"]"#).as_bytes())
-            .unwrap();
+        let lock =
+            parse_tun_lock(lock_json(r#"["208.67.222.222","208.67.220.220"]"#).as_bytes()).unwrap();
         assert_eq!(
             lock.adapters[0].dns_servers,
             vec!["208.67.222.222".to_owned(), "208.67.220.220".to_owned()]
@@ -839,29 +953,85 @@ mod tests {
 
     #[test]
     fn lock_with_invalid_dns_entry_is_rejected() {
-        let error = parse_tun_lock(lock_json(r#"[{"server":"208.67.222.222"}]"#).as_bytes())
-            .unwrap_err();
+        let error =
+            parse_tun_lock(lock_json(r#"[{"server":"208.67.222.222"}]"#).as_bytes()).unwrap_err();
         assert!(error.contains("invalid dns_servers entry"), "{error}");
     }
 
     #[test]
-    fn restore_script_normalizes_and_softens_dns_verification() {
-        // Both sides are flattened to plain strings before comparing, so a
-        // nested expected list can no longer print/compare as System.Object[].
-        assert!(RESTORE_ADAPTER_SCRIPT.contains("if ($_ -is [System.Array])"));
-        assert!(RESTORE_ADAPTER_SCRIPT.contains("$expectedText = $expected -join ','"));
-        assert!(RESTORE_ADAPTER_SCRIPT.contains("$actualText = $actual -join ','"));
-        // Read-back retries instead of trusting the first (possibly stale) read.
-        assert!(
-            RESTORE_ADAPTER_SCRIPT.contains("for ($attempt = 1; $attempt -le 5; $attempt++)")
-        );
-        assert!(RESTORE_ADAPTER_SCRIPT.contains("Start-Sleep -Milliseconds 400"));
-        // A mismatch after a successful Set is a warning sentinel (exit 0),
-        // not a thrown error that keeps the lock and marks recovery partial.
-        assert!(RESTORE_ADAPTER_SCRIPT.contains("MEOWCLASH_DNS_VERIFY_MISMATCH expected:"));
-        assert!(!RESTORE_ADAPTER_SCRIPT.contains("did not match the backup"));
-        // DHCP branch semantics are unchanged.
-        assert!(RESTORE_ADAPTER_SCRIPT.contains("-ResetServerAddresses"));
-        assert!(RESTORE_ADAPTER_SCRIPT.contains("DNS is still statically configured"));
+    #[cfg_attr(not(windows), ignore = "requires pwsh on PATH")]
+    fn restore_dns_through_powershell() {
+        fs::create_dir(root()).unwrap();
+        let paths = [root().join("tun.lock"), root().join("tun.lock.bak")];
+        let dns = r#"["208.67.222.222","208.67.220.220"]"#;
+        let mismatch = "got:203.0.113.11,203.0.113.99";
+        for (case, warning, failure) in [
+            ("stale", "", ""),
+            ("mismatch", mismatch, ""),
+            ("empty", "got:", ""),
+            ("read-error", "got: (DNS read failed:", ""),
+            ("set-error", "", "Set rejected"),
+            ("dhcp-error", "", "still statically configured"),
+            ("missing", "", "is not present"),
+            ("mixed", mismatch, "Set rejected"),
+        ] {
+            let mut lock = parse_tun_lock(lock_json(dns).as_bytes()).unwrap();
+            lock.adapters[0].guid = case.to_owned();
+            lock.adapters[0].dhcp = case == "dhcp-error";
+            if case == "mixed" {
+                let mut other = lock.adapters[0].clone();
+                other.guid = "set-error".to_owned();
+                lock.adapters.push(other);
+            }
+            let bytes = serde_json::to_vec(&lock).unwrap();
+            let success = failure.is_empty();
+            for boot in [false, true] {
+                for path in &paths {
+                    fs::write(path, &bytes).unwrap();
+                }
+                if boot && case == "stale" {
+                    fs::write(&paths[0], b"interrupted write").unwrap();
+                }
+                let log = RefCell::new(String::new());
+                let record = |line: String| log.borrow_mut().push_str(&line);
+                if boot {
+                    windows::recover(&record).unwrap().unwrap();
+                    let marker: RecoveryMarker =
+                        serde_json::from_str(&windows::read_marker().unwrap().unwrap()).unwrap();
+                    let status = if success { "restored" } else { "partial" };
+                    assert_eq!(marker.status, status, "{case}: {marker:?}");
+                    assert_eq!(marker.errors.is_empty(), success, "{marker:?}");
+                    assert_eq!(marker.warnings.is_empty(), warning.is_empty(), "{marker:?}");
+                    if !warning.is_empty() {
+                        assert!(marker.warnings[0].contains(warning), "{marker:?}");
+                    }
+                } else {
+                    let result = windows::finish(&record);
+                    assert_eq!(result.is_ok(), success, "{case}: {result:?}");
+                }
+                let log = log.into_inner();
+                assert!(
+                    log.contains(&format!("MEOWCLASH_DNS_SERVERS={dns}")),
+                    "{log}"
+                );
+                if !success {
+                    assert!(log.contains(failure), "{case}: {log}");
+                }
+                if case == "set-error" {
+                    assert!(log.contains("Ethernet (set-error) DNS restore failed (expected: 208.67.222.222,208.67.220.220)"), "{log}");
+                }
+                assert_eq!(log.contains("warning:"), !warning.is_empty(), "{log}");
+                if !warning.is_empty() {
+                    assert!(
+                        log.contains(&format!("expected:208.67.220.220,208.67.222.222 {warning}")),
+                        "{log}"
+                    );
+                }
+                for path in &paths {
+                    assert_eq!(path.exists(), !success, "{path:?}: {log}");
+                }
+            }
+        }
+        fs::remove_dir_all(root()).unwrap();
     }
 }

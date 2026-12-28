@@ -23,7 +23,13 @@ Router: `AGENTS.md`.
   and Linux (x64 + ARM64), cross-builds the desktop Go cores, runs `flutter analyze`, `flutter test`,
   the Python tests and `flutter test test/desktop_native_js_test.dart`, and compiles both iOS targets
   unsigned on a macOS/Xcode runner. There is no `test.yaml`.
-- `.github/workflows/windows-netstate-check.yaml` — mini-CI for the Windows network-recovery fixes: `cargo test` for `services/helper` and `go test ./...` for `core/` on `windows-2022`, plus a diagnostics/live job driven by `scripts/windows_netstate_live_test.ps1`. The adapter job is read-only by default; its live DNS mutation (restored in a `finally`) runs only when the `live_dns_test` workflow-dispatch input is set. The same script runs standalone on a real Windows machine.
+- `.github/workflows/windows-netstate-check.yaml` — runs Cargo tests with Windows PowerShell 5.1,
+  Go socket tests and vet, and read-only diagnostics on `windows-2022`. Manual `live_dns_test`
+  builds the core and console helper. `scripts/windows_netstate_live_test.ps1` restores the original
+  DNS in `finally`; `test/windows_netstate_tun.ps1` uses a temporary `PROGRAMDATA` for the helper,
+  checks normal TUN stop, kills the test core and restarts the helper to verify a single boot recovery.
+  If the test adapter is virtual or there are multiple physical adapters, the test seeds a v1 lock
+  for that adapter only. Production capture still selects physical adapters.
 - `.github/workflows/build.yaml` — triggers on tags `v*` or manual `workflow_dispatch`.
 - `.github/workflows/release-all.yaml` — release-all workflow.
 - `.github/workflows/nixos.yaml` — NixOS verification. Runs on pushes/PRs touching Nix-relevant paths,

@@ -70,30 +70,27 @@ fn start(start_params: StartParams) -> impl Reply {
         if RECOVERY_BLOCKED.load(std::sync::atomic::Ordering::SeqCst) {
             return "TUN recovery is incomplete; refusing to start TUN".to_owned();
         }
-        if let Err(error) = crate::service::netstate::cleanup(
-            &start_params.tun_device,
-            &log_message,
-        ) {
+        if let Err(error) =
+            crate::service::netstate::cleanup(&start_params.tun_device, &log_message)
+        {
             return error;
         }
-        if let Err(error) = crate::service::netstate::prepare(
-            &start_params.tun_device,
-            false,
-            &log_message,
-        ) {
+        if let Err(error) =
+            crate::service::netstate::prepare(&start_params.tun_device, false, &log_message)
+        {
             return error;
         }
     }
     let mut process = PROCESS.lock().unwrap();
     let mut command = Command::new(&start_params.path);
     command.stderr(Stdio::piped()).arg(&start_params.arg);
-    
+
     // Set SAFE_PATHS to prevent "path is not subpath of home directory" errors
     // This ensures the core can access provider files before SetHomeDir is called
     if let Some(home_dir) = start_params.home_dir {
         command.env("SAFE_PATHS", home_dir);
     }
-    
+
     match command.spawn() {
         Ok(child) => {
             *process = Some(child);
@@ -136,7 +133,9 @@ fn stop_core() -> Result<(), String> {
         crate::service::netstate::finish(&log_message)
     } else {
         match crate::service::netstate::recover(&log_message)? {
-            Some(marker) if marker.status != "restored" => Err("network recovery is incomplete".to_owned()),
+            Some(marker) if marker.status != "restored" => {
+                Err("network recovery is incomplete".to_owned())
+            }
             _ => Ok(()),
         }
     }
@@ -274,12 +273,18 @@ pub async fn run_service() -> anyhow::Result<()> {
                 match crate::service::netstate::recover(&log_message) {
                     Ok(Some(marker)) if marker.status == "restored" => {
                         RECOVERY_BLOCKED.store(false, std::sync::atomic::Ordering::SeqCst);
-                        log_message(format!("boot-time network recovery completed on retry {attempt}"));
+                        log_message(format!(
+                            "boot-time network recovery completed on retry {attempt}"
+                        ));
                         break;
                     }
-                    Ok(None) if !RECOVERY_BLOCKED.load(std::sync::atomic::Ordering::SeqCst) => break,
+                    Ok(None) if !RECOVERY_BLOCKED.load(std::sync::atomic::Ordering::SeqCst) => {
+                        break
+                    }
                     Ok(_) => {}
-                    Err(error) => log_message(format!("network recovery retry {attempt} failed: {error}")),
+                    Err(error) => {
+                        log_message(format!("network recovery retry {attempt} failed: {error}"))
+                    }
                 }
             }
         });
@@ -316,12 +321,8 @@ pub async fn run_service() -> anyhow::Result<()> {
         .and(warp::path("health"))
         .and(warp::body::json())
         .map(tun_health);
-    let api_recovery = warp::get()
-        .and(warp::path("recovery"))
-        .map(recovery_marker);
-    let api_session = warp::get()
-        .and(warp::path("session"))
-        .map(core_session);
+    let api_recovery = warp::get().and(warp::path("recovery")).map(recovery_marker);
+    let api_session = warp::get().and(warp::path("session")).map(core_session);
 
     warp::serve(
         api_ping
@@ -336,8 +337,8 @@ pub async fn run_service() -> anyhow::Result<()> {
             .or(api_recovery)
             .or(api_session),
     )
-        .run(([127, 0, 0, 1], LISTEN_PORT))
-        .await;
+    .run(([127, 0, 0, 1], LISTEN_PORT))
+    .await;
 
     Ok(())
 }

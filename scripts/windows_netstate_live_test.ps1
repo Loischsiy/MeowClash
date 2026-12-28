@@ -21,13 +21,17 @@
     # regression), simulated stale read-backs, and the DHCP branch.
     powershell -ExecutionPolicy Bypass -File scripts\windows_netstate_live_test.ps1 -Live
 
+    # CI also passes -TunBinDir with MeowClashCore.exe and the console
+    # helper.exe to check normal TUN stop and recovery on helper restart.
+
   Exit codes: 0 = all passed / diagnostics only, 1 = a live case failed,
   2 = refused to run (not admin / no adapter / script extraction failed).
 #>
 param(
     [switch]$Live,
     [int]$MixedPort = 7890,
-    [int]$StaleReads = 2
+    [ValidateRange(0, 5)][int]$StaleReads = 2,
+    [string]$TunBinDir
 )
 
 $ErrorActionPreference = 'Continue'
@@ -52,13 +56,13 @@ function Flatten-Dns($Items) {
 
 function Get-DnsList([int]$InterfaceIndex) {
     $list = @()
-    $objs = Get-DnsClientServerAddress -InterfaceIndex $InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    $objs = DnsClient\Get-DnsClientServerAddress -InterfaceIndex $InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
     foreach ($obj in @($objs)) { $list += Flatten-Dns $obj.ServerAddresses }
     , @($list)
 }
 
 function Get-RegistryDns([string]$Guid) {
-    $path = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\' + $Guid
+    $path = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{' + $Guid.Trim('{}') + '}'
     $props = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
     if ($null -eq $props) { return $null }
     return [string]$props.NameServer
@@ -66,6 +70,15 @@ function Get-RegistryDns([string]$Guid) {
 
 function Test-SameDns([string[]]$A, [string[]]$B) {
     return (($A | Sort-Object) -join ',') -eq (($B | Sort-Object) -join ',')
+}
+
+function Assert-DnsList([int]$InterfaceIndex, [string[]]$Expected) {
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        $actual = Get-DnsList $InterfaceIndex
+        if (Test-SameDns $actual $Expected) { return }
+        if ($attempt -lt 5) { Start-Sleep -Milliseconds 400 }
+    }
+    throw "DNS on ifIndex=${InterfaceIndex}: expected $($Expected -join ','), got $($actual -join ',')"
 }
 
 function Show-InternetSettingsDiagnostics {
@@ -86,16 +99,11 @@ function Show-InternetSettingsDiagnostics {
     $proc = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
     Log "listener pid=$($conn.OwningProcess) process=$($proc.ProcessName)"
     Log '--- proxied request through 127.0.0.1:mixed-port ---'
-    $code = & curl.exe -s -o NUL -w '%{http_code}' -m 8 -x "http://127.0.0.1:$MixedPort" 'https://ipinfo.io/json' 2>$null
-    Log "curl -x http://127.0.0.1:$MixedPort https://ipinfo.io/json -> HTTP $code"
-    if ($code -eq '407') {
-        Log '407 = the listener demands proxy authentication. If the core runs there,'
-        Log 'the profile mixed-port has authentication/users configured and unauthenticated'
-        Log 'clients (app IP checkers and WinINet apps via the system proxy) are rejected.'
-    } elseif ($code -eq '200') {
-        Log 'proxied request works; a 407 in app logs must come from a different port/path.'
-    } else {
-        Log "unexpected code; 000 usually means connection failed before HTTP."
+    # A rejected HTTPS tunnel has http_connect=407 and often http_code=000.
+    $code = & curl.exe -q -s -o NUL -w 'CONNECT=%{http_connect} HTTP=%{http_code}' -m 8 -x "http://127.0.0.1:$MixedPort" 'https://ipinfo.io/json' 2>$null
+    Log "curl -x http://127.0.0.1:$MixedPort https://ipinfo.io/json -> $code"
+    if ($code -match 'CONNECT=407') {
+        Log 'The explicit proxy rejected CONNECT. Check mixed-port authentication independently of ProxyEnable.'
     }
 }
 
@@ -148,14 +156,16 @@ Show-InternetSettingsDiagnostics
 $adapter = Pick-TestAdapter
 if ($null -eq $adapter) {
     Log 'no Up adapter found; skipping adapter section'
+    if ($Live) { exit 2 }
     exit 0
 }
 $script:Guid = $adapter.InterfaceGuid.ToString()
 $script:IfIndex = [int]$adapter.ifIndex
 Log "--- adapter: $($adapter.Name) ifIndex=$($adapter.ifIndex) guid=$($script:Guid) ---"
 $currentDns = Get-DnsList $script:IfIndex
+$origRegistry = Get-RegistryDns $script:Guid
 Log "current DNS: $($currentDns -join ',')"
-Log "registry NameServer: '$(Get-RegistryDns $script:Guid)'"
+Log "registry NameServer: '$origRegistry'"
 
 if (-not $Live) {
     Log 'diagnostics only; re-run with -Live (Administrator) to exercise the restore script'
@@ -180,17 +190,17 @@ try {
 }
 
 $origDns = @($currentDns)
-$origRegistry = Get-RegistryDns $script:Guid
 $wasDhcp = [string]::IsNullOrEmpty([string]$origRegistry)
+if ($null -eq $origRegistry -or (!$wasDhcp -and !$origDns.Count)) {
+    Log 'ERROR: cannot back up the original DNS settings; refusing to change DNS'
+    exit 2
+}
 # Static-restore target: the OpenDNS pair from the bug report. Harmless as a
 # temporary server and distinct from whatever the adapter had before.
 $targetDns = @('208.67.222.222', '208.67.220.220')
 $bogusDns = @('203.0.113.99') # TEST-NET-3, intentionally not a real resolver
 
-# Shadow Get-DnsClientServerAddress for the stale-read case (C). Defined at
-# script scope (a definition inside try{} would be block-scoped); while
-# $script:StaleLeft is 0 it is a transparent passthrough to the real cmdlet,
-# and the outer finally removes it before the ground-truth checks.
+# Only the restore script sees stale reads. Get-DnsList calls DnsClient directly.
 $script:StaleLeft = 0
 function Get-DnsClientServerAddress {
     [CmdletBinding()]
@@ -199,7 +209,7 @@ function Get-DnsClientServerAddress {
         $script:StaleLeft--
         return [pscustomobject]@{ ServerAddresses = @('203.0.113.99') }
     }
-    NetTCPIP\Get-DnsClientServerAddress -InterfaceIndex $InterfaceIndex -AddressFamily IPv4 -ErrorAction $ErrorActionPreference
+    DnsClient\Get-DnsClientServerAddress -InterfaceIndex $InterfaceIndex -AddressFamily IPv4 -ErrorAction $ErrorActionPreference
 }
 
 try {
@@ -207,7 +217,7 @@ try {
     Set-AdAllDns $script:IfIndex $bogusDns
     $r = Invoke-RestoreScript $script:Guid '["208.67.222.222","208.67.220.220"]' $false
     $actual = Get-DnsList $script:IfIndex
-    if ($r.Ok -and (Test-SameDns $actual $targetDns)) { Pass 'A-flat-json' "DNS=$($actual -join ',') output='$($r.Output)'" }
+    if ($r.Ok -and !$r.Output -and (Test-SameDns $actual $targetDns)) { Pass 'A-flat-json' "DNS=$($actual -join ',')" }
     else { Fail 'A-flat-json' "ok=$($r.Ok) dns=$($actual -join ',') output='$($r.Output)'" }
 
     # Case B: nested JSON (iteration-2 regression: expected printed as
@@ -215,12 +225,12 @@ try {
     Set-AdAllDns $script:IfIndex $bogusDns
     $r = Invoke-RestoreScript $script:Guid '[["208.67.222.222","208.67.220.220"]]' $false
     $actual = Get-DnsList $script:IfIndex
-    if ($r.Ok -and (Test-SameDns $actual $targetDns)) { Pass 'B-nested-json' "DNS=$($actual -join ',') output='$($r.Output)'" }
+    if ($r.Ok -and !$r.Output -and (Test-SameDns $actual $targetDns)) { Pass 'B-nested-json' "DNS=$($actual -join ',')" }
     else { Fail 'B-nested-json' "ok=$($r.Ok) dns=$($actual -join ',') output='$($r.Output)'" }
 
     # Case C: simulated stale read-backs. The shadow function above returns
     # a stale value for the first $StaleReads reads; the script's retries
-    # must ride through and match on a later attempt (no mismatch sentinel).
+    # must either match on a later attempt or warn after five stale reads.
     Set-AdAllDns $script:IfIndex $bogusDns
     $script:StaleLeft = $StaleReads
     try {
@@ -229,16 +239,20 @@ try {
         $script:StaleLeft = 0
     }
     $actual = Get-DnsList $script:IfIndex
-    $sawSentinel = $r.Output -match 'MEOWCLASH_DNS_VERIFY_MISMATCH'
-    if ($r.Ok -and -not $sawSentinel -and (Test-SameDns $actual $targetDns)) { Pass 'C-stale-reads' "retries absorbed $StaleReads stale reads; DNS=$($actual -join ',')" }
-    else { Fail 'C-stale-reads' "ok=$($r.Ok) sentinel=$sawSentinel dns=$($actual -join ',') output='$($r.Output)'" }
+    $expectedOutput = if ($StaleReads -eq 5) { 'MEOWCLASH_DNS_VERIFY_MISMATCH expected:208.67.220.220,208.67.222.222 got:203.0.113.99' } else { '' }
+    if ($r.Ok -and $r.Output -eq $expectedOutput -and (Test-SameDns $actual $targetDns)) { Pass 'C-stale-reads' "$StaleReads stale reads; DNS=$($actual -join ',')" }
+    else { Fail 'C-stale-reads' "ok=$($r.Ok) dns=$($actual -join ',') output='$($r.Output)'" }
 
     # Case D: DHCP branch (unchanged semantics) - registry NameServer empty afterwards
     Set-AdAllDns $script:IfIndex $bogusDns
     $r = Invoke-RestoreScript $script:Guid '[]' $true
     $regAfter = Get-RegistryDns $script:Guid
-    if ($r.Ok -and [string]::IsNullOrEmpty([string]$regAfter)) { Pass 'D-dhcp-reset' "registry NameServer is empty" }
+    if ($r.Ok -and $regAfter -eq '') { Pass 'D-dhcp-reset' "registry NameServer is empty" }
     else { Fail 'D-dhcp-reset' "ok=$($r.Ok) registry='$regAfter' output='$($r.Output)'" }
+
+    if ($TunBinDir) {
+        & "$PSScriptRoot\..\test\windows_netstate_tun.ps1" -BinDir $TunBinDir -Adapter $adapter -Dns $targetDns -TemporaryDns $bogusDns
+    }
 } catch {
     Fail 'live-test' "unexpected error: $($_.Exception.Message)"
 } finally {
@@ -246,15 +260,17 @@ try {
     # Always put the adapter back the way we found it.
     try {
         if ($wasDhcp) {
-            Set-DnsClientServerAddress -InterfaceIndex $script:IfIndex -ResetServerAddresses -ErrorAction SilentlyContinue
+            Set-DnsClientServerAddress -InterfaceIndex $script:IfIndex -ResetServerAddresses -ErrorAction Stop
+            if ((Get-RegistryDns $script:Guid) -ne '') { throw 'Could not confirm DHCP DNS reset' }
         } elseif ($origDns.Count -gt 0) {
-            Set-DnsClientServerAddress -InterfaceIndex $script:IfIndex -ServerAddresses $origDns -ErrorAction SilentlyContinue
+            Set-DnsClientServerAddress -InterfaceIndex $script:IfIndex -ServerAddresses $origDns -ErrorAction Stop
+            Assert-DnsList $script:IfIndex $origDns
         }
         & ipconfig.exe /flushdns | Out-Null
         $restored = Get-DnsList $script:IfIndex
         Log "finally: adapter DNS restored to '$($restored -join ',')' (original: '$($origDns -join ',')', dhcp=$wasDhcp)"
     } catch {
-        Warn "finally-restore failed: $($_.Exception.Message) - check adapter DNS manually"
+        Fail 'finally-restore' "$($_.Exception.Message) - check adapter DNS manually"
     }
 }
 

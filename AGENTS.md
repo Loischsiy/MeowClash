@@ -25,7 +25,7 @@ arm64-v8a, iOS arm64). iOS is physical devices only — simulator builds are rej
 
 - `lib/` Flutter app · `core/` Go mihomo wrapper (+ `core/mobilebridge/` for iOS) · `ios/` Runner + PacketTunnel
 - `native/quickjs/` rebuilt QuickJS C bridge · `services/helper/` Rust Windows service · `nix/` + `flake.nix`
-- `test/` all Dart/Python/NixOS tests · `scripts/` + `tool/` generators · `arb/` translations
+- `test/` Dart/Python/NixOS tests and Windows PowerShell fixtures · `scripts/` + `tool/` tooling · `arb/` translations
 - Full ownership map: `.agents/project-structure.md`
 
 ## Commands
@@ -75,8 +75,8 @@ python3 -m unittest discover -s test -p 'test_*.py' # release-asset naming, Wind
 ```
 
 Every test lives in `test/`, except the Go tests, `macos/RunnerTests/RunnerTests.swift` and
-`native/quickjs/smoke.cpp`. Rust helper unit tests stay in `services/helper/src/` so Cargo can test
-the platform-neutral recovery schema — see `.agents/testing.md` for the full pre-commit checklist.
+`native/quickjs/smoke.cpp`. Rust helper tests stay in `services/helper/src/`. The Windows live test
+changes adapter DNS; keep it opt-in. See `.agents/testing.md` for safe local checks.
 
 ## Documentation policy — there is no `docs/` folder
 

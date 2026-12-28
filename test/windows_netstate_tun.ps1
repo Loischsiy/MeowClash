@@ -21,7 +21,10 @@ function Start-TestHelper {
     $until = [DateTime]::UtcNow.AddSeconds(45)
     do {
         if ($helper.HasExited) { throw 'helper exited before listening' }
-        if (Get-NetTCPConnection -LocalPort 47890 -State Listen -OwningProcess $helper.Id -ErrorAction SilentlyContinue) { return }
+        if (Get-NetTCPConnection -LocalPort 47890 -State Listen -OwningProcess $helper.Id -ErrorAction SilentlyContinue) {
+            $script:headers = @{ 'X-MeowClash-Token' = [IO.File]::ReadAllText((Join-Path $state 'helper.token')) }
+            return
+        }
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $until)
     throw 'helper did not finish boot recovery in time'
@@ -54,7 +57,7 @@ function Assert-TunActive([bool]$Expected) {
 function Save-TestBackup {
     $physical = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue)
     if ($physical.Count -eq 1 -and $physical[0].ifIndex -eq $index) {
-        $result = Invoke-RestMethod "$api/tun/prepare" -Method Post -ContentType 'application/json' -Body (@{device=$device} | ConvertTo-Json) -TimeoutSec 30
+        $result = Invoke-RestMethod "$api/tun/prepare" -Headers $headers -Method Post -ContentType 'application/json' -Body (@{device=$device} | ConvertTo-Json) -TimeoutSec 30
         if ($result) { throw "prepare failed: $result" }
     } else {
         # A hosted VM's Ethernet adapter can be virtual. Scope the v1 fixture to it.
@@ -80,6 +83,14 @@ $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 try {
     [IO.Directory]::CreateDirectory($state) | Out-Null
     Start-TestHelper
+    if ((Invoke-RestMethod "$api/ping" -TimeoutSec 5) -cne 'ok') { throw 'Unexpected ping response' }
+    try {
+        Invoke-RestMethod "$api/stop" -Method Post -TimeoutSec 5
+        throw 'Unauthenticated stop succeeded'
+    } catch {
+        if ($_.Exception.Response.StatusCode -ne 403) { throw }
+    }
+    if (Invoke-RestMethod "$api/stop" -Headers $headers -Method Post -TimeoutSec 5) { throw 'Authenticated stop failed' }
     $listener.Start()
     $core = Start-Process (Join-Path $BinDir 'MeowClashCore.exe') -ArgumentList $listener.LocalEndpoint.Port -NoNewWindow -PassThru
     $pending = $listener.AcceptTcpClientAsync()
@@ -106,7 +117,7 @@ try {
         if ($case -eq 'stop') {
             Invoke-Core 'stopListener'
             Assert-TunActive $false
-            $result = Invoke-RestMethod "$api/tun/finish" -Method Post -TimeoutSec 30
+            $result = Invoke-RestMethod "$api/tun/finish" -Headers $headers -Method Post -TimeoutSec 30
             if ($result) { throw "finish failed: $result" }
         } else {
             $core.Kill()
@@ -114,8 +125,10 @@ try {
             $helper.Kill()
             $helper.WaitForExit()
             Start-TestHelper
-            $report = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
-            $logs = Invoke-RestMethod "$api/logs" -TimeoutSec 5
+            if (!(Test-Path $marker)) { throw 'Missing boot recovery marker' }
+            $report = Invoke-RestMethod "$api/recovery" -TimeoutSec 5
+            $logs = Invoke-RestMethod "$api/logs" -Headers $headers -TimeoutSec 5
+            if ($logs.Contains($headers['X-MeowClash-Token'])) { throw 'Token leaked to logs' }
             if ($report.status -ne 'restored' -or $report.errors.Count -or $report.restored.Count -ne 1 -or
                 ([regex]::Matches($logs, 'write-ahead lock found')).Count -ne 1) {
                 throw "Expected a single successful boot recovery: $logs"

@@ -269,6 +269,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "gratitude": MessageLookupByLibrary.simpleMessage("感激"),
     "hasCacheChange": MessageLookupByLibrary.simpleMessage("是否缓存修改"),
     "heapObjects": MessageLookupByLibrary.simpleMessage("Objects"),
+    "helperAuthFailed": MessageLookupByLibrary.simpleMessage(
+      "Windows 上的 MeowClash 服务身份验证失败。请重启服务。如果问题仍然存在，请重新安装服务。",
+    ),
     "hop": MessageLookupByLibrary.simpleMessage("跳点"),
     "hostsDesc": MessageLookupByLibrary.simpleMessage("追加Hosts"),
     "hotkeyConflict": MessageLookupByLibrary.simpleMessage("快捷键冲突"),
@@ -286,6 +289,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "infiniteTime": MessageLookupByLibrary.simpleMessage("长期有效"),
     "init": MessageLookupByLibrary.simpleMessage("初始化"),
     "inputCorrectHotkey": MessageLookupByLibrary.simpleMessage("请输入正确的快捷键"),
+    "installLibcap": MessageLookupByLibrary.simpleMessage(
+      "TUN 需要 setcap 工具。请安装 libcap（Debian 和 Ubuntu 系统为 libcap2-bin）后重试。",
+    ),
     "intelligentSelected": MessageLookupByLibrary.simpleMessage("智能选择"),
     "internet": MessageLookupByLibrary.simpleMessage("互联网"),
     "interval": MessageLookupByLibrary.simpleMessage("间隔"),
@@ -610,6 +616,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "style": MessageLookupByLibrary.simpleMessage("风格"),
     "subRule": MessageLookupByLibrary.simpleMessage("子规则"),
     "submit": MessageLookupByLibrary.simpleMessage("提交"),
+    "subscriptionControllerWarning": MessageLookupByLibrary.simpleMessage(
+      "订阅请求允许从网络访问核心 API。MeowClash 已阻止该地址。您可以在常规设置中启用本地访问。",
+    ),
     "subscriptionExpired": MessageLookupByLibrary.simpleMessage("您的订阅已过期"),
     "subscriptionExpiresInDays": m17,
     "subscriptionExpiresSoon": MessageLookupByLibrary.simpleMessage("订阅即将到期"),
@@ -707,6 +716,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "vpnTip": MessageLookupByLibrary.simpleMessage("重启VPN后改变生效"),
     "webDAVConfiguration": MessageLookupByLibrary.simpleMessage("WebDAV配置"),
+    "webDavHttpWarning": MessageLookupByLibrary.simpleMessage(
+      "HTTP 会以明文发送 WebDAV 密码。请使用 HTTPS 保护密码。",
+    ),
     "whitelistMode": MessageLookupByLibrary.simpleMessage("白名单模式"),
     "years": MessageLookupByLibrary.simpleMessage("年"),
     "yearsAgo": m19,

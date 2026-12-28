@@ -68,23 +68,12 @@
             android:name="io.flutter.embedding.android.EnableImpeller"
             android:value="true" />
 
+        <!-- Android checks the caller UID. Notification PendingIntents and dynamic
+             shortcuts launch explicit intents as this app; the tile uses GlobalState. -->
         <activity
             android:name=".TempActivity"
-            android:exported="true"
-            android:theme="@style/TransparentTheme">
-            <intent-filter>
-                <category android:name="android.intent.category.DEFAULT" />
-                <action android:name="${applicationId}.action.START" />
-            </intent-filter>
-            <intent-filter>
-                <category android:name="android.intent.category.DEFAULT" />
-                <action android:name="${applicationId}.action.STOP" />
-            </intent-filter>
-            <intent-filter>
-                <category android:name="android.intent.category.DEFAULT" />
-                <action android:name="${applicationId}.action.CHANGE" />
-            </intent-filter>
-        </activity>
+            android:exported="false"
+            android:theme="@style/TransparentTheme" />
 
         <receiver
             android:name=".widgets.ModeWidgetProvider"

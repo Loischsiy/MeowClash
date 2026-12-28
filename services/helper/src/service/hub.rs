@@ -1,3 +1,4 @@
+use super::auth;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -56,9 +57,8 @@ static RECOVERY_BLOCKED: Lazy<std::sync::atomic::AtomicBool> =
     Lazy::new(|| std::sync::atomic::AtomicBool::new(false));
 
 fn start(start_params: StartParams) -> impl Reply {
-    let sha256 = sha256_file(start_params.path.as_str()).unwrap_or("".to_string());
-    if sha256 != env!("TOKEN") {
-        return format!("The SHA256 hash of the program requesting execution is: {}. The helper program only allows execution of applications with the SHA256 hash: {}.", sha256,  env!("TOKEN"),);
+    if sha256_file(&start_params.path).as_deref().ok() != Some(env!("TOKEN")) {
+        return "Core SHA-256 mismatch".to_owned();
     }
     if let Err(error) = stop_core() {
         log_message(format!("stopping previous core reported: {error}"));
@@ -289,58 +289,138 @@ pub async fn run_service() -> anyhow::Result<()> {
             }
         });
     }
-    let api_ping = warp::get().and(warp::path("ping")).map(|| env!("TOKEN"));
+    warp::serve(routes(auth::load()?))
+        .run(([127, 0, 0, 1], LISTEN_PORT))
+        .await;
+    Ok(())
+}
+
+fn routes(token: String) -> impl Filter<Extract = (impl Reply,), Error = warp::Rejection> + Clone {
+    let api_ping = warp::get().and(warp::path!("ping")).map(|| "ok");
+    let api_recovery = warp::get()
+        .and(warp::path!("recovery"))
+        .map(recovery_marker);
 
     let api_start = warp::post()
-        .and(warp::path("start"))
+        .and(warp::path!("start"))
         .and(warp::body::json())
-        .map(|start_params: StartParams| start(start_params));
+        .map(start);
 
-    let api_stop = warp::post().and(warp::path("stop")).map(|| stop());
+    let api_stop = warp::post().and(warp::path!("stop")).map(stop);
 
-    let api_logs = warp::get().and(warp::path("logs")).map(|| get_logs());
+    let api_logs = warp::get().and(warp::path!("logs")).map(get_logs);
     let api_tun_prepare = warp::post()
-        .and(warp::path("tun"))
-        .and(warp::path("prepare"))
+        .and(warp::path!("tun" / "prepare"))
         .and(warp::body::json())
         .map(prepare_tun);
     let api_tun_finish = warp::post()
-        .and(warp::path("tun"))
-        .and(warp::path("finish"))
+        .and(warp::path!("tun" / "finish"))
         .map(finish_tun);
     let api_tun_recover = warp::post()
-        .and(warp::path("tun"))
-        .and(warp::path("recover"))
+        .and(warp::path!("tun" / "recover"))
         .map(recover_tun);
     let api_tun_cleanup = warp::post()
-        .and(warp::path("tuncleanup"))
+        .and(warp::path!("tuncleanup"))
         .and(warp::body::json())
         .map(cleanup_tun);
     let api_tun_health = warp::post()
-        .and(warp::path("tun"))
-        .and(warp::path("health"))
+        .and(warp::path!("tun" / "health"))
         .and(warp::body::json())
         .map(tun_health);
-    let api_recovery = warp::get().and(warp::path("recovery")).map(recovery_marker);
-    let api_session = warp::get().and(warp::path("session")).map(core_session);
+    let api_session = warp::get().and(warp::path!("session")).map(core_session);
 
-    warp::serve(
-        api_ping
-            .or(api_start)
-            .or(api_stop)
-            .or(api_logs)
-            .or(api_tun_prepare)
-            .or(api_tun_finish)
-            .or(api_tun_recover)
-            .or(api_tun_cleanup)
-            .or(api_tun_health)
-            .or(api_recovery)
-            .or(api_session),
-    )
-    .run(([127, 0, 0, 1], LISTEN_PORT))
-    .await;
+    let protected = api_start
+        .or(api_stop)
+        .or(api_logs)
+        .or(api_tun_prepare)
+        .or(api_tun_finish)
+        .or(api_tun_recover)
+        .or(api_tun_cleanup)
+        .or(api_tun_health)
+        .or(api_session);
 
-    Ok(())
+    api_ping
+        .or(api_recovery)
+        .or(auth::require(token).and(protected))
+        .recover(|error: warp::Rejection| async move {
+            if error.find::<auth::Forbidden>().is_some() {
+                Ok(warp::http::StatusCode::FORBIDDEN)
+            } else {
+                Err(error)
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::routes;
+    use warp::test::request;
+
+    #[tokio::test]
+    async fn only_ping_and_recovery_are_public() {
+        let token = "a".repeat(64);
+        let api = routes(token.clone());
+        let ping = request().path("/ping").reply(&api).await;
+        assert_eq!(ping.body(), "ok");
+        for (method, path) in [
+            ("POST", "/stop"),
+            ("POST", "/start"),
+            ("POST", "/tun/prepare"),
+            ("POST", "/tun/finish"),
+            ("POST", "/tun/recover"),
+            ("POST", "/tuncleanup"),
+            ("POST", "/tun/health"),
+            ("GET", "/logs"),
+            ("GET", "/session"),
+            ("GET", "/ping/logs"),
+            ("POST", "/recovery"),
+        ] {
+            let response = request().method(method).path(path).reply(&api).await;
+            assert_eq!(response.status(), 403, "{path}");
+        }
+        let header = "X-MeowClash-Token";
+        let wrong = request()
+            .path("/session")
+            .header(header, "b".repeat(64))
+            .reply(&api)
+            .await;
+        assert_eq!(wrong.status(), 403);
+        let session = request()
+            .path("/session")
+            .header(header, &token)
+            .reply(&api)
+            .await;
+        assert_eq!(session.status(), 200);
+        // On Windows the parallel DNS test owns the recovery lock and marker.
+        #[cfg(not(windows))]
+        {
+            let recovery = request().path("/recovery").reply(&api).await;
+            assert_eq!(recovery.status(), 200);
+            let stop = request()
+                .method("POST")
+                .path("/stop")
+                .header(header, &token)
+                .reply(&api)
+                .await;
+            assert_eq!(stop.status(), 200);
+            assert!(stop.body().is_empty());
+        }
+        let start = request()
+            .method("POST")
+            .path("/start")
+            .header(header, &token)
+            .json(&serde_json::json!({"path":"", "arg":""}))
+            .reply(&api)
+            .await;
+        assert_eq!(start.body(), "Core SHA-256 mismatch");
+        let logs = request()
+            .path("/logs")
+            .header(header, &token)
+            .reply(&api)
+            .await;
+        assert_eq!(logs.status(), 200);
+        assert!(!String::from_utf8_lossy(logs.body()).contains(&token));
+    }
 }
 
 pub fn stop_for_service() {

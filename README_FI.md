@@ -101,7 +101,13 @@
 
 ## 🔧 Käyttöjärjestelmäkohtaiset vaatimukset
 
+### Windows
+
+Sovellus toimii tavallisilla käyttöoikeuksilla. SYSTEM ja järjestelmänvalvojat voivat kirjoittaa tiedostoon `%PROGRAMDATA%\MeowClash\helper.token`. Users-ryhmällä on lukuoikeus. Palvelu hylkää pyynnöt ilman tunnistetta, mutta muutkin paikalliset prosessit, jotka voivat lukea tiedoston, voivat ohjata palvelua. Jos todennus epäonnistuu, käynnistä palvelu uudelleen ja asenna se tarvittaessa uudelleen.
+
 ### Linux
+TUN tarvitsee libcap-paketin työkalut `setcap` ja `getcap` (Debianissa ja Ubuntussa `libcap2-bin`). Sovellus ei enää myönnä ytimelle setuid root -oikeuksia. Jos vanhan asennuksen oikeudet ovat vielä voimassa, asenna ydin uudelleen ennen TUN-tilan käyttöönottoa. Käytä NixOS:ssä alla olevaa moduulia.
+
 Varmista ennen sovelluksen käyttöä, että vaaditut järjestelmäkirjastot on asennettu:
 ```bash
 # Ubuntu / Debian

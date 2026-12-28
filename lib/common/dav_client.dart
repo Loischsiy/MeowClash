@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:meowclash/common/common.dart';
@@ -6,7 +5,6 @@ import 'package:meowclash/models/models.dart';
 import 'package:webdav_client/webdav_client.dart';
 
 class DAVClient {
-
   DAVClient(DAV dav) {
     client = newClient(
       dav.uri,
@@ -23,10 +21,10 @@ class DAVClient {
     client.setConnectTimeout(8000);
     client.setSendTimeout(60000);
     client.setReceiveTimeout(60000);
-    pingCompleter.complete(_ping());
   }
   late Client client;
-  Completer<bool> pingCompleter = Completer();
+  // HTTP accounts show a warning instead of automatically sending credentials.
+  late final Future<bool> connectivity = _ping();
   late String fileName;
 
   Future<bool> _ping() async {

@@ -428,6 +428,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Сохранить изменения в кэше?",
     ),
     "heapObjects": MessageLookupByLibrary.simpleMessage("Objects"),
+    "helperAuthFailed": MessageLookupByLibrary.simpleMessage(
+      "Не удалось пройти проверку доступа к службе MeowClash в Windows. Перезапустите службу. Если ошибка повторится, переустановите службу.",
+    ),
     "hop": MessageLookupByLibrary.simpleMessage("Звено"),
     "hostsDesc": MessageLookupByLibrary.simpleMessage("Добавить Hosts"),
     "hotkeyConflict": MessageLookupByLibrary.simpleMessage(
@@ -457,6 +460,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "init": MessageLookupByLibrary.simpleMessage("Инициализация"),
     "inputCorrectHotkey": MessageLookupByLibrary.simpleMessage(
       "Введите корректную комбинацию клавиш",
+    ),
+    "installLibcap": MessageLookupByLibrary.simpleMessage(
+      "Для TUN нужна утилита setcap. Установите пакет libcap (libcap2-bin в Debian и Ubuntu) и повторите попытку.",
     ),
     "intelligentSelected": MessageLookupByLibrary.simpleMessage(
       "Интеллектуальный выбор",
@@ -966,6 +972,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "style": MessageLookupByLibrary.simpleMessage("Стиль"),
     "subRule": MessageLookupByLibrary.simpleMessage("Подправило"),
     "submit": MessageLookupByLibrary.simpleMessage("Отправить"),
+    "subscriptionControllerWarning": MessageLookupByLibrary.simpleMessage(
+      "Подписка запросила доступ к API ядра из сети. MeowClash заблокировал этот адрес. Локальный доступ можно включить в общих настройках.",
+    ),
     "subscriptionEternal": MessageLookupByLibrary.simpleMessage(
       "Бессрочная подписка",
     ),
@@ -1112,6 +1121,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "webDAVConfiguration": MessageLookupByLibrary.simpleMessage(
       "Конфигурация WebDAV",
+    ),
+    "webDavHttpWarning": MessageLookupByLibrary.simpleMessage(
+      "По HTTP пароль WebDAV передаётся без шифрования. Используйте HTTPS для защиты пароля.",
     ),
     "whitelistMode": MessageLookupByLibrary.simpleMessage(
       "Режим белого списка",

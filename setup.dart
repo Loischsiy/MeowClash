@@ -682,12 +682,7 @@ class BuildCommand extends Command {
 
     final createdDmg = File(createdDmgPath);
     if (createdDmg.existsSync()) {
-      final targetDmg = File(targetDmgPath);
-      if (targetDmg.existsSync()) {
-        targetDmg.deleteSync();
-      }
-
-      createdDmg.renameSync(targetDmgPath);
+      renameWithChecksum(createdDmg, targetDmgPath);
       print("✅ DMG created: $targetDmgPath");
     } else {
       throw "DMG file not created: $createdDmgPath";
@@ -709,6 +704,16 @@ class BuildCommand extends Command {
     );
   }
 
+  static void renameWithChecksum(File file, String output) {
+    final sidecar = File('${file.path}.sha256');
+    final checksumPath = '$output.sha256';
+    if (File(checksumPath).existsSync()) {
+      throw StateError('Duplicate checksum: $checksumPath');
+    }
+    file.renameSync(output);
+    if (sidecar.existsSync()) sidecar.renameSync(checksumPath);
+  }
+
   void _renameWindowsOutputs(Arch arch) {
     final directory = Directory(Build.distPath);
     final files =
@@ -721,9 +726,7 @@ class BuildCommand extends Command {
       if (file.path == output) continue;
       if (File(output).existsSync())
         throw StateError('Duplicate Windows artifact: $output');
-      file.renameSync(output);
-      final oldHash = File('${file.path}.sha256');
-      if (oldHash.existsSync()) oldHash.deleteSync();
+      renameWithChecksum(file, output);
     }
   }
 
@@ -744,6 +747,7 @@ class BuildCommand extends Command {
       if (entity is File) {
         final filePath = entity.path;
         final fileName = basename(filePath);
+        if (fileName.endsWith('.sha256')) continue;
         if (fileName.startsWith("meowclash") && fileName.contains("linux")) {
           final ext =
               filePath.endsWith('.tar.gz') ? '.tar.gz' : extension(filePath);
@@ -751,11 +755,7 @@ class BuildCommand extends Command {
           final targetPath = join(entity.parent.path, targetFileName);
           if (filePath != targetPath) {
             print("Renaming: $filePath -> $targetPath");
-            final targetFile = File(targetPath);
-            if (targetFile.existsSync()) {
-              targetFile.deleteSync();
-            }
-            entity.renameSync(targetPath);
+            renameWithChecksum(entity, targetPath);
           }
         }
       }

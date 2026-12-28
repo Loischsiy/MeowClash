@@ -5,6 +5,7 @@ Refuse architecture ambiguity and collisions rather than overwriting ARM64 with
 an x64 asset. No upload/publishing occurs in this script.
 """
 import argparse
+import hashlib
 from pathlib import Path
 import re
 
@@ -50,14 +51,38 @@ def normalize(directory: Path, version: str) -> list[tuple[Path, Path]]:
         if target.exists() and target != source:
             raise ValueError(f'Refusing to overwrite existing artifact: {target}')
         planned[target] = source
+        sidecar = source.with_name(source.name + '.sha256')
+        if sidecar.is_file():
+            dest = directory / (name + '.sha256')
+            if dest.exists() and dest != sidecar:
+                raise ValueError(f'Refusing to overwrite existing checksum: {dest}')
+            planned[dest] = sidecar
     result = []
     for target, source in planned.items():
         if target != source:
             source.rename(target)
-            # Hashes are generated after renaming, never ship stale filenames.
-            source.with_name(source.name + '.sha256').unlink(missing_ok=True)
             result.append((source, target))
     return result
+
+
+def write_checksums(directory: Path) -> None:
+    lines = []
+    for asset in sorted(directory.iterdir()):
+        if not asset.is_file() or asset.name == 'SHA256SUMS' or asset.suffix == '.sha256':
+            continue
+        digest = hashlib.sha256()
+        with asset.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(chunk)
+        line = f'{digest.hexdigest()}  {asset.name}\n'
+        lines.append(line)
+        # Packaging sidecars may still refer to the pre-normalization filename.
+        sidecar = directory / (asset.name + '.sha256')
+        if sidecar.is_file():
+            sidecar.write_text(line, encoding='utf-8')
+    if not lines:
+        raise ValueError('No release assets to checksum')
+    (directory / 'SHA256SUMS').write_text(''.join(lines), encoding='utf-8')
 
 
 if __name__ == '__main__':
@@ -67,3 +92,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     for source, target in normalize(args.directory, args.version):
         print(f'{source} -> {target}')
+    write_checksums(args.directory)

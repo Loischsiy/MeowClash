@@ -24,8 +24,9 @@ nix build .#checks.x86_64-linux.nixos-vm -L         # NixOS VM test (test/nixos-
 - **Go tests stay in `core/`** (`core/*_test.go`, `core/mobilebridge/bridge_test.go`). Go requires test
   files in the same package directory as the code under test, so moving them into `test/` would break
   `go test ./...`.
-- **Rust helper unit tests stay in `services/helper/src/`**. Cargo tests the v1 lock schema on every
-  host. `restore_dns_through_powershell` uses temporary locks and `test/windows_netstate_mock.ps1`
+- **Rust helper unit tests stay in `services/helper/src/`**. Cargo checks HTTP authentication and the
+  v1 lock schema. `test/windows_netstate_auth.ps1` checks token creation, ACLs and reuse in a temporary
+  directory on Windows. `restore_dns_through_powershell` uses temporary locks and `test/windows_netstate_mock.ps1`
   to test both `finish` and `recover` with the production script. It runs by default on Windows
   PowerShell 5.1. On other hosts with `pwsh` on PATH, run
   `cargo test --locked --manifest-path services/helper/Cargo.toml -- --include-ignored`.

@@ -100,7 +100,6 @@ class GlobalState {
   bool isPre = true;
   Map<String, dynamic>? startupTunRecovery;
   bool tunRecoveryBlocked = false;
-  String? coreSHA256;
   String? coreVersion;
   late PackageInfo packageInfo;
   Function? updateCurrentDelayDebounce;
@@ -110,10 +109,8 @@ class GlobalState {
   CorePalette? corePalette;
   DateTime? startTime;
   UpdateTasks tasks = [];
-  // Effective external-controller endpoint after merging subscription value
-  // over UI defaults. Empty string means disabled. Subscription value wins if
-  // present, otherwise falls back to the UI toggle default.
-  final effectiveExternalController = ValueNotifier<String>("");
+  final effectiveExternalController =
+      ValueNotifier((address: '', blocked: false));
   // Effective values for fields that follow the overrideNetworkSettings gate
   // but don't round-trip through patchClashConfigProvider. UI reads these when
   // override is OFF so it shows what's actually applied (profile or fallback).
@@ -142,7 +139,6 @@ class GlobalState {
   }
 
   Future<void> initApp(int version) async {
-    coreSHA256 = const String.fromEnvironment("CORE_SHA256");
     final coreVersionEnv = const String.fromEnvironment("CORE_VERSION");
     coreVersion =
         coreVersionEnv.isEmpty ? kCoreVersionFromSource : coreVersionEnv;
@@ -662,19 +658,17 @@ class GlobalState {
       }
     }
     groupDescriptions.value = parsedGroupDescriptions;
-    // external-controller: profile value always wins when present. The UI
-    // toggle only acts as a fallback because the enum hardcodes 127.0.0.1:9090
-    // and would otherwise silently override a subscription-provided endpoint
-    // (e.g. :9091). The overrideNetworkSettings gate is intentionally ignored
-    // here — users who set external-controller in their profile mean it.
-    final providerExternalController =
-        (rawConfig["external-controller"] as String?)?.trim() ?? "";
-    final effectiveExternalControllerValue =
-        providerExternalController.isNotEmpty
-            ? providerExternalController
-            : realPatchConfig.externalController.value;
-    rawConfig["external-controller"] = effectiveExternalControllerValue;
-    effectiveExternalController.value = effectiveExternalControllerValue;
+    final controller = resolveExternalController(
+      requested: (rawConfig['external-controller'] as String?)?.trim() ?? '',
+      fallback: realPatchConfig.externalController.value,
+      subscription: profile.type == ProfileType.url,
+      overrideNetworkSettings: config.appSetting.overrideNetworkSettings,
+    );
+    if (controller.blocked && !effectiveExternalController.value.blocked) {
+      showNotifier(appLocalizations.subscriptionControllerWarning);
+    }
+    rawConfig['external-controller'] = controller.address;
+    effectiveExternalController.value = controller;
     if (rawConfig["external-ui"] == null || rawConfig["external-ui"] == "") {
       rawConfig["external-ui"] = "";
     }

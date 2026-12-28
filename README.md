@@ -101,7 +101,13 @@
 
 ## 🔧 OS-Specific Requirements
 
+### Windows
+
+The desktop app runs without elevation. SYSTEM and Administrators can write `%PROGRAMDATA%\MeowClash\helper.token`; Users have read access. This blocks requests without the token, but other local processes that can read the file can also control the service. If authentication fails, restart the service and reinstall it if necessary.
+
 ### Linux
+TUN requires `setcap` and `getcap` from libcap (`libcap2-bin` on Debian/Ubuntu). The app no longer grants setuid root. If an older installation left that permission on the core, reinstall the core before enabling TUN. NixOS users should use the module below.
+
 Before running the application, make sure to install the required system libraries:
 ```bash
 # Ubuntu / Debian

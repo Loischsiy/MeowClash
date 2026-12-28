@@ -42,7 +42,7 @@ jobs:
       (github.event.inputs.platform == 'android')
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup flutter_distributor
         run: |
@@ -51,7 +51,7 @@ jobs:
           rm -rf plugins/flutter_distributor/.git
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -69,13 +69,13 @@ jobs:
           fi
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.0'
           cache-dependency-path: core/go.sum
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.35.7
@@ -108,13 +108,13 @@ jobs:
 
       - name: Upload setup log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: setup-log
           path: setup.log
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: artifact-android
           path: ./dist
@@ -127,7 +127,7 @@ jobs:
       (github.event.inputs.platform == 'windows' && (github.event.inputs.arch == 'amd64' || github.event.inputs.arch == 'all' || github.event.inputs.arch == ''))
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup flutter_distributor
         run: |
@@ -136,13 +136,13 @@ jobs:
           Remove-Item -Recurse -Force plugins/flutter_distributor/.git
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.0'
           cache-dependency-path: core/go.sum
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.35.7
@@ -163,7 +163,7 @@ jobs:
           dart setup.dart windows --arch amd64 @envFlag
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: artifact-windows-amd64
           path: ./dist
@@ -176,7 +176,7 @@ jobs:
       (github.event.inputs.platform == 'windows' && (github.event.inputs.arch == 'arm64' || github.event.inputs.arch == 'all' || github.event.inputs.arch == ''))
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup flutter_distributor
         run: |
@@ -195,13 +195,13 @@ jobs:
           if ($LASTEXITCODE -notin @(0, 1641, 3010)) { exit $LASTEXITCODE }
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.0'
           cache-dependency-path: core/go.sum
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: master
           flutter-version: 3.44.1
@@ -222,7 +222,7 @@ jobs:
           dart setup.dart windows --arch arm64 @envFlag
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: artifact-windows-arm64
           path: ./dist
@@ -235,7 +235,7 @@ jobs:
       (github.event.inputs.platform == 'linux' && (github.event.inputs.arch == 'amd64' || github.event.inputs.arch == 'all' || github.event.inputs.arch == ''))
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup flutter_distributor
         run: |
@@ -243,13 +243,13 @@ jobs:
           git clone https://github.com/leanflutter/flutter_distributor plugins/flutter_distributor
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.0'
           cache-dependency-path: core/go.sum
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.35.7
@@ -286,7 +286,7 @@ jobs:
           grep -q 'exec "$HERE/meowclash" "$@"' squashfs-root/AppRun
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: artifact-linux-amd64
           path: ./dist
@@ -299,7 +299,7 @@ jobs:
       (github.event.inputs.platform == 'linux' && (github.event.inputs.arch == 'arm64' || github.event.inputs.arch == 'all' || github.event.inputs.arch == ''))
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup flutter_distributor
         run: |
@@ -307,13 +307,13 @@ jobs:
           git clone https://github.com/leanflutter/flutter_distributor plugins/flutter_distributor
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.0'
           cache-dependency-path: core/go.sum
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: master
           flutter-version: 3.35.7
@@ -338,7 +338,7 @@ jobs:
           dart setup.dart linux --arch arm64 $ENV_FLAG
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: artifact-linux-arm64
           path: ./dist
@@ -351,7 +351,7 @@ jobs:
       (github.event.inputs.platform == 'macos' && (github.event.inputs.arch == 'amd64' || github.event.inputs.arch == 'all' || github.event.inputs.arch == ''))
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup flutter_distributor
         run: |
@@ -359,13 +359,13 @@ jobs:
           git clone https://github.com/leanflutter/flutter_distributor plugins/flutter_distributor
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.0'
           cache-dependency-path: core/go.sum
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.35.7
@@ -390,7 +390,7 @@ jobs:
           dart setup.dart macos --arch amd64 $ENV_FLAG
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: artifact-macos-amd64
           path: ./dist
@@ -403,7 +403,7 @@ jobs:
       (github.event.inputs.platform == 'macos' && (github.event.inputs.arch == 'arm64' || github.event.inputs.arch == 'all' || github.event.inputs.arch == ''))
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup flutter_distributor
         run: |
@@ -411,13 +411,13 @@ jobs:
           git clone https://github.com/leanflutter/flutter_distributor plugins/flutter_distributor
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.24.0'
           cache-dependency-path: core/go.sum
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.35.7
@@ -442,7 +442,7 @@ jobs:
           dart setup.dart macos --arch arm64 $ENV_FLAG
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: artifact-macos-arm64
           path: ./dist
@@ -452,12 +452,12 @@ jobs:
     runs-on: macos-15
     if: github.event.inputs.platform == 'ios' && (github.event.inputs.arch == 'arm64' || github.event.inputs.arch == 'all' || github.event.inputs.arch == '')
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.26.0'
           cache-dependency-path: core/go.sum
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.1
@@ -475,12 +475,12 @@ jobs:
           dart setup.dart ios --arch arm64 --env "$APP_ENV" 2>&1 | tee setup-ios.log
           test -d build/ios/iphoneos/Runner.app/PlugIns/PacketTunnel.appex
           file build/ios/iphoneos/Runner.app/PlugIns/PacketTunnel.appex/PacketTunnel
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: artifact-ios-arm64-unsigned
           path: dist/*.ipa
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: setup-log-ios
@@ -493,12 +493,12 @@ jobs:
     if: github.event_name == 'push'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       - name: Download
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: ./dist/
           pattern: artifact-*
@@ -515,19 +515,13 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           python3 scripts/rename_release_assets.py "$version"
 
-      - name: Drop checksum sidecars
-        shell: bash
-        run: |
-          set -euo pipefail
-          # GitHub already publishes a SHA-256 digest for every release asset,
-          # so .sha256 sidecars only doubled the asset list. Packaging tools
-          # write some of them into dist, so delete instead of merely skipping
-          # generation.
-          find ./dist -type f -name '*.sha256' -print -delete
+      - name: Verify SHA256SUMS
+        working-directory: dist
+        run: sha256sum --check SHA256SUMS
 
       - name: Release
         if: ${{ env.IS_STABLE == 'true' }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: ./dist/**/*
           body_path: './release.md'

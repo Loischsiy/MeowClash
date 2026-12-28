@@ -198,6 +198,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "goDownload": MessageLookupByLibrary.simpleMessage("Siirry lataukseen"),
     "goRuntimeMemory": MessageLookupByLibrary.simpleMessage("Go-ajonaikainen"),
     "heapObjects": MessageLookupByLibrary.simpleMessage("Objects"),
+    "helperAuthFailed": MessageLookupByLibrary.simpleMessage(
+      "Windowsin MeowClash-palvelun todennus epäonnistui. Käynnistä palvelu uudelleen. Jos ongelma jatkuu, asenna palvelu uudelleen.",
+    ),
     "hop": MessageLookupByLibrary.simpleMessage("Hyppy"),
     "hour": MessageLookupByLibrary.simpleMessage("tunti"),
     "hours": MessageLookupByLibrary.simpleMessage("Tuntia"),
@@ -209,6 +212,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Tuo URL-osoitteesta",
     ),
     "importUrl": MessageLookupByLibrary.simpleMessage("Tuo URL-osoitteesta"),
+    "installLibcap": MessageLookupByLibrary.simpleMessage(
+      "TUN tarvitsee setcap-työkalun. Asenna libcap (Debianissa ja Ubuntussa libcap2-bin) ja yritä uudelleen.",
+    ),
     "ipDetailsAddress": MessageLookupByLibrary.simpleMessage("IP-osoite"),
     "ipDetailsCountry": MessageLookupByLibrary.simpleMessage("Maa / Alue"),
     "ipDetailsDomain": MessageLookupByLibrary.simpleMessage("Verkkotunnus"),
@@ -448,6 +454,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "stopped": MessageLookupByLibrary.simpleMessage("Pysäytetty"),
     "style": MessageLookupByLibrary.simpleMessage("Tyyli"),
     "submit": MessageLookupByLibrary.simpleMessage("Lähetä"),
+    "subscriptionControllerWarning": MessageLookupByLibrary.simpleMessage(
+      "Tilaus pyysi verkkoyhteyttä ytimen rajapintaan. MeowClash esti osoitteen. Voit sallia paikallisen käytön yleisissä asetuksissa.",
+    ),
     "successTitle": MessageLookupByLibrary.simpleMessage("Onnistui"),
     "support": MessageLookupByLibrary.simpleMessage("Tuki"),
     "sync": MessageLookupByLibrary.simpleMessage("Synkronoi"),
@@ -529,6 +538,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "view": MessageLookupByLibrary.simpleMessage("Näytä"),
     "webDAVConfiguration": MessageLookupByLibrary.simpleMessage(
       "WebDAV-asetukset",
+    ),
+    "webDavHttpWarning": MessageLookupByLibrary.simpleMessage(
+      "HTTP lähettää WebDAV-salasanan salaamattomana. Suojaa salasana käyttämällä HTTPS-yhteyttä.",
     ),
     "whitelistMode": MessageLookupByLibrary.simpleMessage(
       "Sallittujen lista -tila",

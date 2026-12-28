@@ -29,7 +29,7 @@ jobs:
             arch: ARM64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build and test native JavaScript bridge
         shell: bash
         run: |
@@ -40,7 +40,7 @@ jobs:
           cmake --build build/native-quickjs --config Release --parallel 2
           ctest --test-dir build/native-quickjs -C Release --output-on-failure
       # ARM64 desktop hosts need a tag checkout (stable has no ARM64 SDK zip).
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: master
           flutter-version: 3.44.1
@@ -60,12 +60,12 @@ jobs:
   source-tests:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.26.0'
           cache-dependency-path: core/go.sum
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.1

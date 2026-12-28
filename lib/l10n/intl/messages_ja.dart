@@ -295,6 +295,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "gratitude": MessageLookupByLibrary.simpleMessage("感謝"),
     "hasCacheChange": MessageLookupByLibrary.simpleMessage("変更をキャッシュしますか？"),
     "heapObjects": MessageLookupByLibrary.simpleMessage("Objects"),
+    "helperAuthFailed": MessageLookupByLibrary.simpleMessage(
+      "Windows の MeowClash サービスで認証に失敗しました。サービスを再起動してください。解決しない場合はサービスを再インストールしてください。",
+    ),
     "hop": MessageLookupByLibrary.simpleMessage("ホップ"),
     "hostsDesc": MessageLookupByLibrary.simpleMessage("ホストを追加"),
     "hotkeyConflict": MessageLookupByLibrary.simpleMessage("ホットキー競合"),
@@ -314,6 +317,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "infiniteTime": MessageLookupByLibrary.simpleMessage("長期有効"),
     "init": MessageLookupByLibrary.simpleMessage("初期化"),
     "inputCorrectHotkey": MessageLookupByLibrary.simpleMessage("正しいホットキーを入力"),
+    "installLibcap": MessageLookupByLibrary.simpleMessage(
+      "TUN には setcap が必要です。libcap（Debian、Ubuntu では libcap2-bin）をインストールして再試行してください。",
+    ),
     "intelligentSelected": MessageLookupByLibrary.simpleMessage("インテリジェント選択"),
     "internet": MessageLookupByLibrary.simpleMessage("インターネット"),
     "interval": MessageLookupByLibrary.simpleMessage("インターバル"),
@@ -688,6 +694,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "style": MessageLookupByLibrary.simpleMessage("スタイル"),
     "subRule": MessageLookupByLibrary.simpleMessage("サブルール"),
     "submit": MessageLookupByLibrary.simpleMessage("送信"),
+    "subscriptionControllerWarning": MessageLookupByLibrary.simpleMessage(
+      "サブスクリプションがネットワークからのコア API へのアクセスを要求したため、MeowClash はこのアドレスをブロックしました。一般設定でローカルアクセスを有効にできます。",
+    ),
     "subscriptionExpired": MessageLookupByLibrary.simpleMessage(
       "サブスクリプションが期限切れになりました",
     ),
@@ -799,6 +808,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "vpnTip": MessageLookupByLibrary.simpleMessage("変更はVPN再起動後に有効"),
     "webDAVConfiguration": MessageLookupByLibrary.simpleMessage("WebDAV設定"),
+    "webDavHttpWarning": MessageLookupByLibrary.simpleMessage(
+      "HTTP では WebDAV のパスワードが暗号化されずに送信されます。HTTPS を使用してください。",
+    ),
     "whitelistMode": MessageLookupByLibrary.simpleMessage("ホワイトリストモード"),
     "years": MessageLookupByLibrary.simpleMessage("年"),
     "yearsAgo": m19,

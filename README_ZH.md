@@ -101,7 +101,13 @@
 
 ## 🔧 各操作系统特定要求
 
+### Windows
+
+桌面应用以普通用户权限运行。只有 SYSTEM 和 Administrators 可以写入 `%PROGRAMDATA%\MeowClash\helper.token`，Users 组有读取权限。服务会拒绝未携带令牌的请求，但能读取此文件的其他本地进程也能控制服务。如果身份验证失败，请重启服务，必要时重新安装服务。
+
 ### Linux
+TUN 需要 libcap 提供的 `setcap` 和 `getcap`（Debian 和 Ubuntu 中的软件包名为 `libcap2-bin`）。应用不再为核心授予 setuid root 权限。如果旧版本留下了此权限，请在启用 TUN 前重新安装核心。NixOS 用户请使用下方的模块。
+
 在运行应用之前，请确保已安装以下系统依赖库：
 ```bash
 # Ubuntu / Debian

@@ -67,7 +67,7 @@ class AppPath {
   Future<String> get resolvedCorePath async {
     final resolved = await _resolveCorePath();
     // Only the AppImage build runs from a read-only mount where the core binary
-    // can never be granted the privileges TUN needs (setcap/setuid fail with
+    // can never be granted the privileges TUN needs (setcap fails with
     // "Read-only file system"). For that build we stage the core in a writable
     // per-user directory and run it from there. Every other Linux build
     // (portable, .deb/.rpm, Nix) can grant rights to the core in place, so
@@ -134,7 +134,11 @@ class AppPath {
       final storedSignature =
           await marker.exists() ? (await marker.readAsString()).trim() : '';
 
-      final needsCopy = !await dest.exists() || signature != storedSignature;
+      // Replace legacy setuid/setgid copies even on an unchanged image.
+      final destStat = dest.statSync();
+      final needsCopy = destStat.type != FileSystemEntityType.file ||
+          signature != storedSignature ||
+          destStat.mode & 0xc00 != 0;
       if (needsCopy) {
         await source.copy(destPath);
         await Process.run('chmod', ['+x', destPath]);

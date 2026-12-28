@@ -16,6 +16,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+bool _isHttp(String address) => Uri.tryParse(address.trim())?.scheme == 'http';
+
 class BackupAndRecovery extends ConsumerWidget {
   const BackupAndRecovery({super.key});
 
@@ -104,7 +106,7 @@ class BackupAndRecovery extends ConsumerWidget {
     final res = await commonScaffoldState?.loadingRun<bool>(
       () async {
         await globalState.appController.recoveryData(
-          List<int>.from(data),
+          data,
           recoveryOption,
         );
         return true;
@@ -204,7 +206,9 @@ class BackupAndRecovery extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  subtitle: _GlassConnectivity(client: client),
+                  subtitle: _isHttp(dav.uri)
+                      ? Text(appLocalizations.webDavHttpWarning)
+                      : _GlassConnectivity(client: client),
                   trailing: GlassButton(
                     label: appLocalizations.edit,
                     onPressed: () => _showAddWebDAV(dav),
@@ -294,7 +298,7 @@ class BackupAndRecovery extends ConsumerWidget {
     return ListView(
       children: [
         ListHeader(title: appLocalizations.remote),
-        if (dav == null)
+        if (dav == null || client == null)
           ListItem(
             leading: const Icon(Icons.account_box),
             title: Text(appLocalizations.noInfo),
@@ -318,18 +322,20 @@ class BackupAndRecovery extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            subtitle: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Text(appLocalizations.connectivity),
-                  FutureBuilder<bool>(
-                    future: client!.pingCompleter.future,
-                    builder: (_, snapshot) => Center(
-                        child: FadeThroughBox(
-                          child:
-                              snapshot.connectionState != ConnectionState.done
+            subtitle: _isHttp(dav.uri)
+                ? Text(appLocalizations.webDavHttpWarning)
+                : Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Text(appLocalizations.connectivity),
+                        FutureBuilder<bool>(
+                          future: client.connectivity,
+                          builder: (_, snapshot) => Center(
+                            child: FadeThroughBox(
+                              child: snapshot.connectionState !=
+                                      ConnectionState.done
                                   ? const SizedBox(
                                       width: 12,
                                       height: 12,
@@ -347,12 +353,12 @@ class BackupAndRecovery extends ConsumerWidget {
                                       width: 12,
                                       height: 12,
                                     ),
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
+                    ),
                   ),
-                ],
-              ),
-            ),
             trailing: FilledButton.tonal(
               onPressed: () {
                 _showAddWebDAV(dav);
@@ -448,7 +454,7 @@ class _GlassConnectivity extends StatelessWidget {
         Flexible(child: Text(appLocalizations.connectivity)),
         const SizedBox(width: GlassTokens.statusGap),
         FutureBuilder<bool>(
-          future: client.pingCompleter.future,
+          future: client.connectivity,
           builder: (_, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
               return const AdaptiveActivityIndicator(
@@ -553,8 +559,16 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
     passwordController = TextEditingController(text: widget.dav?.password);
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_isHttp(uriController.text)) {
+      final confirmed = await globalState.showMessage(
+        title: appLocalizations.webDAVConfiguration,
+        message: TextSpan(text: appLocalizations.webDavHttpWarning),
+        confirmText: appLocalizations.save,
+      );
+      if (!mounted || confirmed != true) return;
+    }
     ref.read(appDAVSettingProvider.notifier).value = DAV(
       uri: uriController.text,
       user: userController.text,

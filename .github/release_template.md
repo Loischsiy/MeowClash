@@ -66,6 +66,8 @@
 
 <div dir="ltr">
 
+**Verify downloads:** <a href="https://github.com/Loischsiy/MeowClash/releases/download/vVERSION/SHA256SUMS">SHA256SUMS</a> · `sha256sum --check --ignore-missing SHA256SUMS`
+
 **List of all changes:** [ChangeLog](https://github.com/Loischsiy/MeowClash/blob/main/CHANGELOG.md)
 
 The iOS build is deliberately unsigned. Both the app and its PacketTunnel

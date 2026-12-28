@@ -403,6 +403,9 @@ class MessageLookup extends MessageLookupByLibrary {
       "Do you want to cache the changes?",
     ),
     "heapObjects": MessageLookupByLibrary.simpleMessage("Objects"),
+    "helperAuthFailed": MessageLookupByLibrary.simpleMessage(
+      "Could not authenticate with the Windows helper. Restart the MeowClash service. If the problem persists, reinstall the service.",
+    ),
     "hop": MessageLookupByLibrary.simpleMessage("Hop"),
     "hostsDesc": MessageLookupByLibrary.simpleMessage("Add Hosts"),
     "hotkeyConflict": MessageLookupByLibrary.simpleMessage("Hotkey conflict"),
@@ -430,6 +433,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "init": MessageLookupByLibrary.simpleMessage("Init"),
     "inputCorrectHotkey": MessageLookupByLibrary.simpleMessage(
       "Please enter the correct hotkey",
+    ),
+    "installLibcap": MessageLookupByLibrary.simpleMessage(
+      "TUN needs setcap. Install libcap (libcap2-bin on Debian or Ubuntu) and try again.",
     ),
     "intelligentSelected": MessageLookupByLibrary.simpleMessage(
       "Intelligent selection",
@@ -923,6 +929,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "style": MessageLookupByLibrary.simpleMessage("Style"),
     "subRule": MessageLookupByLibrary.simpleMessage("Sub rule"),
     "submit": MessageLookupByLibrary.simpleMessage("Submit"),
+    "subscriptionControllerWarning": MessageLookupByLibrary.simpleMessage(
+      "The subscription requested access to the core API from the network. MeowClash blocked that address. You can enable local access in General settings.",
+    ),
     "subscriptionEternal": MessageLookupByLibrary.simpleMessage(
       "Lifetime Subscription",
     ),
@@ -1065,6 +1074,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "webDAVConfiguration": MessageLookupByLibrary.simpleMessage(
       "WebDAV configuration",
+    ),
+    "webDavHttpWarning": MessageLookupByLibrary.simpleMessage(
+      "HTTP sends your WebDAV password without encryption. Use HTTPS to protect it.",
     ),
     "whitelistMode": MessageLookupByLibrary.simpleMessage("Whitelist mode"),
     "years": MessageLookupByLibrary.simpleMessage("Years"),

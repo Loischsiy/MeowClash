@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 from pathlib import Path
 import re
@@ -63,13 +64,29 @@ class ReleaseAssetsTest(unittest.TestCase):
             (root / 'MeowClash-1.0.0-linux-arm64-portable.tar.gz').write_text('archive')
             self.assertEqual(assets.normalize(root, '1.0.0'), [])
 
+    def test_checksums_use_final_names_and_preserve_sidecars(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nested = root / 'arm64'
+            nested.mkdir()
+            (nested / 'old-windows-arm64.zip').write_bytes(b'zip')
+            (nested / 'old-windows-arm64.zip.sha256').write_text('old hash')
+            (root / 'old-linux-amd64.deb').write_bytes(b'deb')
+            for _ in range(2):
+                assets.normalize(root, '1.0.0')
+                assets.write_checksums(root)
+                windows = f'{hashlib.sha256(b"zip").hexdigest()}  MeowClash-1.0.0-windows-arm64.zip\n'
+                linux = f'{hashlib.sha256(b"deb").hexdigest()}  MeowClash-1.0.0-linux-amd64.deb\n'
+                self.assertEqual((root / 'SHA256SUMS').read_text(), linux + windows)
+                self.assertEqual((root / 'MeowClash-1.0.0-windows-arm64.zip.sha256').read_text(), windows)
+
 class ReleaseTemplateTest(unittest.TestCase):
     def setUp(self):
         self.template = (ROOT / '.github' / 'release_template.md').read_text()
 
     def test_every_built_asset_has_a_download_button(self):
         linked = re.findall(r'releases/download/vVERSION/([^"]+)', self.template)
-        self.assertEqual(sorted(set(linked)), sorted(RELEASE_ASSETS))
+        self.assertEqual(sorted(set(linked)), sorted([*RELEASE_ASSETS, 'SHA256SUMS']))
         self.assertEqual(len(linked), len(set(linked)))
 
     def test_linked_names_survive_asset_normalization(self):
@@ -91,10 +108,18 @@ class ReleaseTemplateTest(unittest.TestCase):
             self.assertIn(logo, rendered)
 
 class ReleaseWorkflowTest(unittest.TestCase):
-    def test_workflows_never_publish_checksum_sidecars(self):
+    def test_workflows_verify_checksums_before_publication(self):
         for workflow in ['release-all.yaml', 'build.yaml']:
             text = (ROOT / '.github' / 'workflows' / workflow).read_text()
-            self.assertNotIn('sha256sum', text, workflow)
-            self.assertIn("find ./dist -type f -name '*.sha256' -print -delete", text, workflow)
+            self.assertNotIn('Drop checksum sidecars', text, workflow)
+            verify = text.index('sha256sum --check SHA256SUMS')
+            self.assertLess(text.index('scripts/rename_release_assets.py'), verify)
+            self.assertLess(verify, text.index('files: ./dist/**/*'))
+
+    def test_actions_are_pinned_to_commits(self):
+        for workflow in (ROOT / '.github' / 'workflows').glob('*.y*ml'):
+            for line in workflow.read_text().splitlines():
+                if re.match(r'\s*(?:- )?uses: ', line):
+                    self.assertRegex(line, r'@[a-f0-9]{40} # (?:v[0-9.]+|stable)$', workflow.name)
 
 if __name__ == '__main__': unittest.main()

@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:meowclash/common/common.dart';
+import 'package:meowclash/common/helper_client.dart';
 import 'package:meowclash/models/ip_details.dart';
 import 'package:meowclash/models/models.dart';
 import 'package:meowclash/services/ip_details_service.dart';
@@ -196,21 +197,54 @@ class Request {
     }
   }
 
+  late final _helper = HelperClient(
+    File(p.join(Platform.environment['PROGRAMDATA'] ?? r'C:\ProgramData',
+        'MeowClash', 'helper.token')),
+    helperPort,
+  );
+  bool _helperAuthFailed = false;
+
   Future<bool> pingHelper() async {
     try {
-      final response = await _dio
-          .get(
-            "http://$localhost:$helperPort/ping",
-            options: Options(responseType: ResponseType.plain),
-          )
-          .timeout(const Duration(milliseconds: 2000));
-      if (response.statusCode != HttpStatus.ok) {
-        return false;
+      final reply = await _helper.request('ping', 2);
+      if (reply == 'ok') return true;
+      // Older helpers exposed the core digest and need to be replaced.
+      if (RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(reply)) {
+        _notifyHelperAuthFailed();
       }
-      return (response.data as String) == globalState.coreSHA256;
+      return false;
     } catch (_) {
       return false;
     }
+  }
+
+  void _notifyHelperAuthFailed() {
+    if (_helperAuthFailed) return;
+    _helperAuthFailed = true;
+    final message = appLocalizations.helperAuthFailed;
+    commonPrint.log(message);
+    if (globalState.navigatorKey.currentContext == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_helperAuthFailed) globalState.showNotifier(message);
+      });
+    } else {
+      globalState.showNotifier(message);
+    }
+  }
+
+  Future<String?> _helperRequest(String path, int seconds,
+      [Map<String, Object?>? data]) async {
+    try {
+      final result = await _helper.request(path, seconds, data: data);
+      _helperAuthFailed = false;
+      return result;
+    } on HelperAuthException {
+      // Shutdown and finish also run on machines that never installed TUN.
+      if (!_helperAuthFailed && await pingHelper()) _notifyHelperAuthFailed();
+    } catch (error) {
+      commonPrint.log('Helper $path failed: ${error.runtimeType}');
+    }
+    return null;
   }
 
   Future<bool> startCoreByHelper(
@@ -218,109 +252,37 @@ class Request {
     required bool tunEnabled,
     required String tunDevice,
   }) async {
-    try {
-      final homeDirPath = await appPath.homeDirPath;
-      final response = await _dio
-          .post(
-            "http://$localhost:$helperPort/start",
-            data: json.encode({
-              "path": appPath.corePath,
-              "arg": arg,
-              "home_dir": homeDirPath,
-              "tun_enabled": tunEnabled,
-              "tun_device": tunDevice,
-            }),
-            options: Options(responseType: ResponseType.plain),
-          )
-          .timeout(const Duration(seconds: 60));
-      if (response.statusCode != HttpStatus.ok) {
-        return false;
-      }
-      final data = response.data as String;
-      return data.isEmpty;
-    } catch (_) {
-      return false;
-    }
+    final result = await _helperRequest('start', 60, {
+      'path': appPath.corePath,
+      'arg': arg,
+      'home_dir': await appPath.homeDirPath,
+      'tun_enabled': tunEnabled,
+      'tun_device': tunDevice,
+    });
+    if (result == 'Core SHA-256 mismatch') _notifyHelperAuthFailed();
+    return result == '';
   }
 
-  Future<bool> stopCoreByHelper() async {
-    try {
-      final response = await _dio
-          .post(
-            "http://$localhost:$helperPort/stop",
-            options: Options(responseType: ResponseType.plain),
-          )
-          .timeout(const Duration(seconds: 60));
+  Future<bool> stopCoreByHelper() async =>
+      await _helperRequest('stop', 60) == '';
 
-      if (response.statusCode != HttpStatus.ok) return false;
-      final data = response.data as String;
-      return data.isEmpty;
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<bool> prepareTun(String device) async =>
+      await _helperRequest('tun/prepare', 30, {'device': device}) == '';
 
-  Future<bool> prepareTun(String device) => _postTunAction(
-        'prepare',
-        {'device': device},
-      );
+  Future<bool> finishTun() async =>
+      await _helperRequest('tun/finish', 30) == '';
 
-  Future<bool> finishTun() => _postTunAction('finish');
+  Future<bool> recoverTunNow() async =>
+      await _helperRequest('tun/recover', 30) == '';
 
-  Future<bool> recoverTunNow() => _postTunAction('recover');
+  Future<bool> cleanupTun(String device) async =>
+      await _helperRequest('tuncleanup', 30, {'device': device}) == '';
 
-  Future<bool> cleanupTun(String device) => _postTunAction(
-        'tuncleanup',
-        {'device': device},
-      );
+  Future<bool> checkTunHealth(String device) async =>
+      await _helperRequest('tun/health', 5, {'device': device}) == 'true';
 
-  Future<bool> checkTunHealth(String device) async {
-    try {
-      final response = await _dio
-          .post(
-            "http://$localhost:$helperPort/tun/health",
-            data: {'device': device},
-            options: Options(responseType: ResponseType.plain),
-          )
-          .timeout(const Duration(seconds: 5));
-      return response.statusCode == HttpStatus.ok && response.data == 'true';
-    } catch (error) {
-      commonPrint.log('TUN health check failed: $error');
-      return false;
-    }
-  }
-
-  Future<bool> helperCoreActive() async {
-    try {
-      final response = await _dio
-          .get<String>(
-            "http://$localhost:$helperPort/session",
-            options: Options(responseType: ResponseType.plain),
-          )
-          .timeout(const Duration(seconds: 2));
-      return response.statusCode == HttpStatus.ok && response.data == 'true';
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<bool> _postTunAction(String action,
-      [Map<String, Object?>? data]) async {
-    try {
-      final response = await _dio
-          .post(
-            "http://$localhost:$helperPort/${action == 'tuncleanup' ? action : 'tun/$action'}",
-            data: data,
-            options: Options(responseType: ResponseType.plain),
-          )
-          .timeout(const Duration(seconds: 30));
-      return response.statusCode == HttpStatus.ok &&
-          (response.data as String).isEmpty;
-    } catch (error) {
-      commonPrint.log('TUN helper request $action failed: $error');
-      return false;
-    }
-  }
+  Future<bool> helperCoreActive() async =>
+      await _helperRequest('session', 2) == 'true';
 
   Future<Map<String, dynamic>?> recoverTunAtStartup() async {
     if (!Platform.isWindows) return null;
@@ -368,13 +330,7 @@ class Request {
     String? markerJson;
     if (helperRunning) {
       try {
-        final response = await _dio
-            .get<String>(
-              "http://$localhost:$helperPort/recovery",
-              options: Options(responseType: ResponseType.plain),
-            )
-            .timeout(const Duration(seconds: 3));
-        markerJson = response.data;
+        markerJson = await _helper.request('recovery', 3);
       } catch (error) {
         commonPrint.log('Could not read TUN recovery report: $error');
       }
@@ -406,19 +362,9 @@ class Request {
     }
   }
 
-  Future<String> getHelperLogs() async {
-    try {
-      final response = await _dio
-          .get<String>(
-            "http://$localhost:$helperPort/logs",
-            options: Options(responseType: ResponseType.plain),
-          )
-          .timeout(const Duration(seconds: 3));
-      return response.data ?? '';
-    } catch (error) {
-      return error.toString();
-    }
-  }
+  Future<String> getHelperLogs() async =>
+      await _helperRequest('logs', 3) ??
+      (_helperAuthFailed ? appLocalizations.helperAuthFailed : '');
 
   Future<Map<String, dynamic>?> getCoreVersion() async {
     try {

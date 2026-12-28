@@ -1395,6 +1395,46 @@ class AppLocalizations {
     );
   }
 
+  /// `HTTP sends your WebDAV password without encryption. Use HTTPS to protect it.`
+  String get webDavHttpWarning {
+    return Intl.message(
+      'HTTP sends your WebDAV password without encryption. Use HTTPS to protect it.',
+      name: 'webDavHttpWarning',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Could not authenticate with the Windows helper. Restart the MeowClash service. If the problem persists, reinstall the service.`
+  String get helperAuthFailed {
+    return Intl.message(
+      'Could not authenticate with the Windows helper. Restart the MeowClash service. If the problem persists, reinstall the service.',
+      name: 'helperAuthFailed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `TUN needs setcap. Install libcap (libcap2-bin on Debian or Ubuntu) and try again.`
+  String get installLibcap {
+    return Intl.message(
+      'TUN needs setcap. Install libcap (libcap2-bin on Debian or Ubuntu) and try again.',
+      name: 'installLibcap',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The subscription requested access to the core API from the network. MeowClash blocked that address. You can enable local access in General settings.`
+  String get subscriptionControllerWarning {
+    return Intl.message(
+      'The subscription requested access to the core API from the network. MeowClash blocked that address. You can enable local access in General settings.',
+      name: 'subscriptionControllerWarning',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Address`
   String get address {
     return Intl.message('Address', name: 'address', desc: '', args: []);

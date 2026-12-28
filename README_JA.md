@@ -101,7 +101,13 @@
 
 ## 🔧 OS固有の要件
 
+### Windows
+
+アプリは通常のユーザー権限で動作します。`%PROGRAMDATA%\MeowClash\helper.token` に書き込めるのは SYSTEM と Administrators で、Users には読み取り権限があります。トークンのない要求は拒否されますが、このファイルを読める他のローカルプロセスもサービスを操作できます。認証に失敗したらサービスを再起動し、必要に応じて再インストールしてください。
+
 ### Linux
+TUN には libcap（Debian と Ubuntu では `libcap2-bin`）の `setcap` と `getcap` が必要です。アプリはコアに setuid root 権限を付与しなくなりました。旧版の権限が残っている場合は、TUN を有効にする前にコアを再インストールしてください。NixOS では下記のモジュールを使用してください。
+
 アプリケーションを実行する前に、必要なシステムライブラリをインストールしてください：
 ```bash
 # Ubuntu / Debian

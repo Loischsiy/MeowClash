@@ -11,6 +11,10 @@ Router: `AGENTS.md`. Why the build code looks the way it does — do not "simpli
 - **No `.gitmodules` file exists**, despite the README mentioning
   `git submodule update --init --recursive`. The Go dependency on mihomo is fetched via `go mod`
   (`core/go.mod`). That submodule instruction is stale.
+- **Windows helper API**: `GET /ping` (`ok`) and `GET /recovery` are public. Put all other routes
+  behind `auth::require` in `hub.rs`. `lib/common/helper_client.dart` reads the service token for
+  each protected request. Keep it off proxies, redirects and logs. The build-time `TOKEN` is the
+  separate core digest used by `/start`.
 - **Windows helper cross-compilation**: `services/helper` uses
   `cargo build --release --features windows-service`. For `aarch64-pc-windows-msvc`, `setup.dart` adds
   `--target aarch64-pc-windows-msvc`.

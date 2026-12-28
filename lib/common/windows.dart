@@ -281,22 +281,17 @@ class Windows {
     if (!res) {
       return false;
     }
+    return _waitForService();
+  }
 
-    // `sc start` returns once the SCM accepts the request, but the helper
-    // process may not yet be bound to helperPort. Poll until checkService
-    // reports running (RUNNING + pingHelper) so the caller does not race
-    // and immediately re-enter authorizeCore -> installService -> UAC.
+  Future<bool> _waitForService() async {
+    // SCM reports RUNNING before token provisioning and the HTTP bind finish.
     for (var i = 0; i < 20; i++) {
       await Future.delayed(const Duration(milliseconds: 250));
       if (await checkService() == WindowsHelperServiceStatus.running) {
         return true;
       }
     }
-
-    // Service was installed and SCM reports started, but the helper is not
-    // responding on helperPort (commonly: SHA token mismatch between this
-    // app build and the helper binary). Report failure so authorizeCore
-    // surfaces an error to the user instead of optimistically retrying.
     return false;
   }
 
@@ -317,12 +312,9 @@ class Windows {
     // Service exists but not running - try to start it without elevation
     final result = await Process.run('sc', ['start', appHelperService]);
 
-    if (result.exitCode == 0) {
-      // Wait for service to fully start
-      await Future.delayed(const Duration(milliseconds: 500));
-      // Verify it's actually running and responding
-      final newStatus = await checkService();
-      return newStatus == WindowsHelperServiceStatus.running;
+    if (result.exitCode == 0 ||
+        result.exitCode == ERROR_SERVICE_ALREADY_RUNNING) {
+      return _waitForService();
     }
 
     return false;

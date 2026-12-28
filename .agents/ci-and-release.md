@@ -23,15 +23,16 @@ Router: `AGENTS.md`.
   and Linux (x64 + ARM64), cross-builds the desktop Go cores, runs `flutter analyze`, `flutter test`,
   the Python tests and `flutter test test/desktop_native_js_test.dart`, and compiles both iOS targets
   unsigned on a macOS/Xcode runner. There is no `test.yaml`.
-- `.github/workflows/windows-netstate-check.yaml` — runs Cargo tests with Windows PowerShell 5.1,
-  Go socket tests and vet, and read-only diagnostics on `windows-2022`. Manual `live_dns_test`
+- `.github/workflows/windows-netstate-check.yaml` — runs Cargo tests, token ACL checks with Windows
+  PowerShell 5.1, Go socket tests and vet, and read-only diagnostics on `windows-2022`. Manual `live_dns_test`
   builds the core and console helper. `scripts/windows_netstate_live_test.ps1` restores the original
   DNS in `finally`; `test/windows_netstate_tun.ps1` uses a temporary `PROGRAMDATA` for the helper,
   checks normal TUN stop, kills the test core and restarts the helper to verify a single boot recovery.
   If the test adapter is virtual or there are multiple physical adapters, the test seeds a v1 lock
   for that adapter only. Production capture still selects physical adapters.
-- `.github/workflows/build.yaml` — triggers on tags `v*` or manual `workflow_dispatch`.
-- `.github/workflows/release-all.yaml` — release-all workflow.
+- `.github/workflows/build.yaml` — manual `workflow_dispatch` for individual platforms. Its `upload` job
+  requires a push and is inactive with the current triggers.
+- `.github/workflows/release-all.yaml` — publishes on `v*` tags or manual `workflow_dispatch`.
 - `.github/workflows/nixos.yaml` — NixOS verification. Runs on pushes/PRs touching Nix-relevant paths,
   weekly on a schedule, and on manual dispatch.
   - Job `eval`: `nix flake check --no-build` + `checks.x86_64-linux.nixos-module-eval`. Fast, should
@@ -52,7 +53,7 @@ Router: `AGENTS.md`.
   `release-all.yaml` via `sed "s|VERSION|$version|g"`, so the literal `VERSION`/`vVERSION` placeholders
   must stay in the template. It links one download badge per published asset; when packaging adds or
   drops a file, update the template and `RELEASE_ASSETS` in `test/test_release_assets.py`.
-- Releases do **not** ship `.sha256` sidecars — GitHub already exposes a digest for every asset. Both
-  workflows delete stray `*.sha256` files from `dist` before uploading, because packaging tools emit
-  some of them.
+- Pin `uses:` to a full commit SHA and keep its upstream version in a trailing comment.
+- `scripts/rename_release_assets.py` generates `SHA256SUMS` after normalizing filenames and refreshes
+  existing `.sha256` sidecars. Both upload jobs run `sha256sum --check SHA256SUMS` from `dist`.
 - The changelog is auto-generated from commits between tags.

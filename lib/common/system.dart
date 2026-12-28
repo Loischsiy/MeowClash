@@ -21,7 +21,7 @@ class System {
 
   /// Tracks whether elevation has been attempted in this process to prevent
   /// repeated UAC prompts when the helper service install does not produce
-  /// a pingable helper (e.g. SHA token mismatch with the installed core).
+  /// a pingable helper.
   bool _hasAttemptedElevation = false;
 
   bool get isDesktop =>
@@ -61,31 +61,23 @@ class System {
       }
       return false;
     } else if (Platform.isLinux) {
-      if (await _linuxCoreHasNetAdminCapability(corePath)) {
-        return true;
-      }
-      final result = await Process.run('stat', ['-c', '%U:%G %A', corePath]);
-      final output = result.stdout.trim();
-      if (output.startsWith('root:') && output.contains('rws')) {
-        return true;
-      }
-      return false;
+      return _linuxCoreHasNetAdminCapability(corePath);
     }
     return true;
   }
 
   Future<bool> _linuxCoreHasNetAdminCapability(String corePath) async {
-    if (!Platform.isLinux) {
-      return false;
-    }
+    final getcap = await _resolveExecutable('getcap');
+    if (getcap == null) return false;
     final ProcessResult result;
     try {
-      result = await Process.run('getcap', [corePath]);
+      result = await Process.run(getcap, [corePath]);
     } on ProcessException {
       return false;
     }
     final output = result.stdout.toString();
-    return output.contains('cap_net_admin') &&
+    return result.exitCode == 0 &&
+        output.contains('cap_net_admin') &&
         (output.contains('=ep') || output.contains('+ep'));
   }
 
@@ -203,21 +195,12 @@ class System {
 
     final corePath = await appPath.resolvedCorePath;
 
-    // TUN also needs the /dev/net/tun device node to exist. When the kernel
-    // "tun" module is not loaded the core fails with
-    //   "configure tun interface: no such file or directory" (ENOENT),
-    // which is distinct from a missing capability (EPERM). This must run even
-    // when the core is already authorized: a granted capability persists
-    // across runs (it lives on the staged binary), yet the module can be
-    // unloaded again after a reboot, leaving an already-"admin" core unable to
-    // create the interface. Running this before the isAdmin short-circuit
-    // guarantees the device is present whenever the user enables TUN.
-    if (Platform.isLinux && !appPath.isNixPackage) {
-      await _ensureLinuxTunDevice();
-    }
-
     final isAdmin = await checkIsAdmin();
     if (isAdmin) {
+      // File capabilities survive a reboot even if the tun module was unloaded.
+      if (Platform.isLinux && !appPath.isNixPackage) {
+        await _ensureLinuxTunDevice();
+      }
       return AuthorizeCode.none;
     }
 
@@ -230,7 +213,7 @@ class System {
 
       // If a previous attempt in this session already failed to produce a
       // working helper, do not re-prompt for UAC — the user has no way to
-      // resolve a SHA mismatch / bind failure at runtime and another prompt
+      // resolve a service failure at runtime and another prompt
       // only produces the infinite admin-prompt loop reported as a bug.
       if (_hasAttemptedElevation) {
         return AuthorizeCode.error;
@@ -250,68 +233,27 @@ class System {
         );
         return AuthorizeCode.error;
       }
-      // Preferred path: a graphical polkit prompt (pkexec) that grants only
-      // the cap_net_admin capability the core needs for TUN. This never routes
-      // the password through our app and avoids making the core setuid root.
-      //
-      // setcap must be addressed by ABSOLUTE PATH here. pkexec/sudo run with a
-      // sanitized PATH that usually omits /usr/sbin, and pkexec does not search
-      // PATH like a shell — so `pkexec setcap ...` fails with exit 127
-      // ("Cannot run program setcap: No such file or directory") on many
-      // distros even when libcap is installed. If setcap is missing entirely
-      // we fall back to making the core setuid root, which needs no libcap.
-      const capabilities = 'cap_net_admin,cap_net_raw+ep';
       final setcapPath = await _resolveExecutable('setcap');
+      if (setcapPath == null) {
+        globalState.showNotifier(appLocalizations.installLibcap);
+        return AuthorizeCode.error;
+      }
+      await _ensureLinuxTunDevice();
+      final command = [setcapPath, 'cap_net_admin,cap_net_raw+ep', corePath];
       if (await _hasExecutable('pkexec')) {
-        // 1) Least privilege: grant only cap_net_admin via setcap if present.
-        if (setcapPath != null) {
-          final result = await Process.run(
-            'pkexec',
-            [setcapPath, capabilities, corePath],
-          );
-          if (result.exitCode == 0) {
-            return AuthorizeCode.success;
-          }
-          commonPrint.log(
-            'authorizeCore: pkexec setcap failed (exit ${result.exitCode}): '
-            '${result.stderr}',
-          );
-        } else {
-          commonPrint.log(
-            'authorizeCore: setcap not found, using pkexec setuid-root fallback',
-          );
-        }
-        // 2) Fallback: make the core setuid root in a single graphical prompt.
-        //    corePath is passed as a positional argument (\$1) and never
-        //    interpolated into the script text, so there is no shell-injection
-        //    surface even if the path contained spaces or metacharacters.
-        final setuidResult = await Process.run(
-          'pkexec',
-          [
-            'sh',
-            '-c',
-            r'chown -- root:root "$1" && chmod -- +sx "$1"',
-            '_',
-            corePath,
-          ],
-        );
-        if (setuidResult.exitCode == 0) {
+        final result = await Process.run('pkexec', command);
+        if (result.exitCode == 0) {
           return AuthorizeCode.success;
         }
         commonPrint.log(
-          'authorizeCore: pkexec setuid fallback failed '
-          '(exit ${setuidResult.exitCode}): ${setuidResult.stderr}',
+          'authorizeCore: pkexec setcap failed (exit ${result.exitCode}): '
+          '${result.stderr}',
         );
-        // Fall through to the password-based fallback below.
+        // Respect cancellation of the graphical prompt.
+        if (result.exitCode == 126) return AuthorizeCode.error;
       }
 
-      // Fallback: ask for the password and use `sudo -S`, feeding the password
-      // through stdin instead of interpolating it into a shell command string.
-      // This removes the shell command-injection vector (a crafted password
-      // could otherwise run arbitrary commands as root) and keeps the password
-      // out of the process argument list (visible via `ps`). Arguments are
-      // passed as a list, so corePath is never re-parsed by a shell and no
-      // manual escaping is required.
+      // Keep the sudo password off the command line.
       final password = await globalState.showCommonDialog<String>(
         child: InputDialog(
           title: appLocalizations.pleaseInputAdminPassword,
@@ -322,36 +264,14 @@ class System {
         return AuthorizeCode.error;
       }
 
-      Future<int> runAsRoot(List<String> command) async {
-        final process = await Process.start('sudo', ['-S', '-k', ...command]);
-        process.stdin.writeln(password);
-        await process.stdin.close();
-        // Drain stdout/stderr so the child can't block on a full pipe buffer.
-        await process.stdout.drain<void>();
-        await process.stderr.drain<void>();
-        return process.exitCode;
-      }
-
-      // Prefer least-privilege capabilities via sudo when setcap exists.
-      // Use the absolute path resolved above for the same PATH-sanitization
-      // reason as the pkexec branch.
-      if (setcapPath != null) {
-        if (await runAsRoot([setcapPath, capabilities, corePath]) == 0) {
-          return AuthorizeCode.success;
-        }
-        commonPrint.log(
-          'authorizeCore: sudo setcap failed, falling back to setuid root',
-        );
-      }
-
-      // Legacy fallback: make the core binary setuid root.
-      if (await runAsRoot(['chown', 'root:root', corePath]) != 0) {
-        return AuthorizeCode.error;
-      }
-      if (await runAsRoot(['chmod', '+sx', corePath]) != 0) {
-        return AuthorizeCode.error;
-      }
-      return AuthorizeCode.success;
+      final process = await Process.start('sudo', ['-S', '-k', ...command]);
+      process.stdin.writeln(password);
+      await process.stdin.close();
+      await Future.wait(
+          [process.stdout.drain<void>(), process.stderr.drain<void>()]);
+      return await process.exitCode == 0
+          ? AuthorizeCode.success
+          : AuthorizeCode.error;
     }
     return AuthorizeCode.error;
   }

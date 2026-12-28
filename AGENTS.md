@@ -63,6 +63,8 @@ Full command matrix and build behaviors: `.agents/build.md`. Pre-commit checklis
   versa — it proves the text is present, not that the build works.
 - **The QuickJS MSVC math shim is not architecture-gated.** Never re-add an `_M_ARM64` guard
   (`.agents/platform-gotchas.md`).
+- **Privilege boundaries:** Linux TUN uses file capabilities only. Windows helper routes require the
+  service token except `GET /ping` and `GET /recovery` (`.agents/platform-gotchas.md`).
 - The CI gate is `.github/workflows/platform-checks.yaml`; there is no `test.yaml`.
 
 ## Testing

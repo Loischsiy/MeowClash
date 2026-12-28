@@ -1740,10 +1740,7 @@ class AppController {
     List<int> data,
     RecoveryOption recoveryOption,
   ) async {
-    final archive = await Isolate.run<Archive>(() {
-      final zipDecoder = ZipDecoder();
-      return zipDecoder.decodeBytes(data);
-    });
+    final archive = await Isolate.run(() => decodeBackup(data));
     final homeDirPath = await appPath.homeDirPath;
     final profilesPath = await appPath.profilesPath;
     final configs =

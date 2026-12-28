@@ -5,6 +5,17 @@ import 'package:flutter_test/flutter_test.dart';
 import '../setup.dart' as setup;
 
 void main() {
+  test('packaging keeps the checksum with its renamed artifact', () {
+    final dir = Directory.systemTemp.createTempSync('meowclash-dist-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final input = File('${dir.path}/package.zip')..writeAsStringSync('zip');
+    File('${input.path}.sha256').writeAsStringSync('digest');
+    final output = '${dir.path}/package-arm64.zip';
+    setup.BuildCommand.renameWithChecksum(input, output);
+    expect(File(output).readAsStringSync(), 'zip');
+    expect(File('$output.sha256').readAsStringSync(), 'digest');
+  });
+
   test('ARM64 and x64 remain available on desktop', () {
     for (final target in [
       setup.Target.windows,

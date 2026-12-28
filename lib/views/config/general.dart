@@ -733,15 +733,17 @@ class ExternalControllerItem extends ConsumerWidget {
     final overrideNetworkSettings = ref.watch(
       appSettingProvider.select((state) => state.overrideNetworkSettings),
     );
-    final isEnabled = overrideNetworkSettings;
-    return ValueListenableBuilder<String>(
+    return ValueListenableBuilder(
       valueListenable: globalState.effectiveExternalController,
       builder: (_, effective, __) {
-        final isEffective = effective.isNotEmpty;
-        final displayAddress =
-            isEffective ? effective : ExternalControllerStatus.open.value;
-        final subtitle =
-            '${appLocalizations.externalControllerDesc} ($displayAddress)';
+        final isEnabled = overrideNetworkSettings || effective.blocked;
+        final isEffective = effective.address.isNotEmpty;
+        final displayAddress = isEffective
+            ? effective.address
+            : ExternalControllerStatus.open.value;
+        final subtitle = effective.blocked
+            ? appLocalizations.subscriptionControllerWarning
+            : '${appLocalizations.externalControllerDesc} ($displayAddress)';
         return AbsorbPointer(
           absorbing: !isEnabled,
           child: Opacity(
@@ -751,10 +753,7 @@ class ExternalControllerItem extends ConsumerWidget {
               title: Text(appLocalizations.externalController),
               subtitle: Text(subtitle),
               delegate: SwitchDelegate(
-                // When override is ON, follow the UI toggle alone — the user
-                // explicitly controls the state. When OFF, reflect whichever
-                // value is effectively applied (provider or UI fallback) so
-                // the subscription's forced value is visible.
+                // A blocked subscription endpoint leaves the local switch available.
                 value: isEnabled ? hasExternalController : isEffective,
                 onChanged: (value) async {
                   ref.read(patchClashConfigProvider.notifier).updateState(
